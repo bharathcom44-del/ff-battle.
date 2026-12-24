@@ -61,12 +61,24 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
-      - name: Create temporary debug keystore
+      - name: Create or restore debug keystore
         shell: bash
+        env:
+          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
         run: |
           set -euo pipefail
           if [[ -f "./debug.keystore" ]]; then
-            echo "Temporary debug keystore already exists at ./debug.keystore; skipping generation."
+            echo "Debug keystore already exists at ./debug.keystore; skipping."
+            exit 0
+          fi
+
+          if [[ -n "${DEBUG_KEYSTORE_BASE64}" ]]; then
+            printf '%s' "${DEBUG_KEYSTORE_BASE64}" | tr -d '[:space:]' | base64 -d > ./debug.keystore
+            if [[ ! -s "./debug.keystore" ]]; then
+              echo "::error::Failed to decode DEBUG_KEYSTORE_BASE64 into ./debug.keystore."
+              exit 1
+            fi
+            echo "Restored ./debug.keystore from DEBUG_KEYSTORE_BASE64 secret."
             exit 0
           fi
 
@@ -93,6 +105,73 @@ jobs:
           fi
 
           echo "Created temporary ./debug.keystore successfully."
+          echo "::notice::Using a temporary debug keystore. For Google Sign-In to work in this APK, add its SHA-1 to Firebase or set the DEBUG_KEYSTORE_BASE64 secret."
+
+      - name: Ensure google-services.json is present
+        shell: bash
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          set -euo pipefail
+          TARGET_FILE="app/google-services.json"
+
+          if [[ -f "${TARGET_FILE}" && -s "${TARGET_FILE}" ]]; then
+            echo "Found ${TARGET_FILE} in repository."
+          elif [[ -n "${GOOGLE_SERVICES_JSON}" ]]; then
+            mkdir -p app
+            python3 - <<'PY'
+          import base64, json, os, sys
+
+          raw = os.environ["GOOGLE_SERVICES_JSON"].strip()
+          target = "app/google-services.json"
+
+          try:
+              if raw.startswith("{"):
+                  data = json.loads(raw)
+                  content = raw
+              else:
+                  decoded = base64.b64decode("".join(raw.split())).decode("utf-8").strip()
+                  data = json.loads(decoded)
+                  content = decoded
+          except Exception as exc:
+              print(f"::error::GOOGLE_SERVICES_JSON secret is neither valid JSON nor valid base64-encoded JSON: {exc}")
+              sys.exit(1)
+
+          if not isinstance(data, dict) or "project_info" not in data or "client" not in data:
+              print("::error::GOOGLE_SERVICES_JSON does not look like a valid Firebase google-services.json file (missing project_info or client).")
+              sys.exit(1)
+
+          with open(target, "w", encoding="utf-8") as f:
+              f.write(content)
+          print(f"Restored {target} from GOOGLE_SERVICES_JSON secret.")
+          PY
+          else
+            echo "::error::Missing app/google-services.json. Without it, Google Services cannot generate R.string.default_web_client_id and :app:compileDebugKotlin fails."
+            {
+              echo "## Build Failed: Missing \`app/google-services.json\`"
+              echo ""
+              echo "The repository does not contain \`app/google-services.json\` and the \`GOOGLE_SERVICES_JSON\` secret is not set."
+              echo "Without this file, the Google Services plugin cannot generate \`default_web_client_id\`, causing \`:app:compileDebugKotlin\` to fail."
+              echo ""
+              echo "### How to fix"
+              echo "1. Open this repository on GitHub -> **Settings** -> **Secrets and variables** -> **Actions**."
+              echo "2. Click **New repository secret**."
+              echo "3. Set **Name** to \`GOOGLE_SERVICES_JSON\` and paste the full contents of \`app/google-services.json\` (or its base64 encoding)."
+              echo "4. Re-run this workflow."
+              echo ""
+              echo "*(Alternatively, commit/upload \`app/google-services.json\` directly into the \`app/\` directory.)*"
+            } >> "${GITHUB_STEP_SUMMARY}"
+            exit 1
+          fi
+
+          python3 - <<'PY'
+          import json, sys
+          with open("app/google-services.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          project_id = data.get("project_info", {}).get("project_id", "")
+          if not project_id or project_id == "remixed-project-id":
+              print("::warning::app/google-services.json contains a placeholder or empty project_id. Firebase Auth/Firestore may not work at runtime.")
+          PY
 
       - name: Build debug APK
         shell: bash
