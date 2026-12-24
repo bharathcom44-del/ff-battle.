@@ -1,0 +1,8 @@
+{
+  "name": "Remix FF Battle",
+  "description": "Free Fire style esports tournament hub for Solo, Duo, and Squad BR and CS matches, room details, results, coin wallet, player profiles, and admin management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

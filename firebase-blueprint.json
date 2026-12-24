@@ -1,0 +1,226 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Registered FF Battle player or admin profile with Free Fire IGN, UID, virtual coin wallet, and match statistics.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID matching the document ID." },
+        "displayName": { "type": "string", "description": "Google account display name." },
+        "email": { "type": "string", "description": "Private player email address (owner/admin read only)." },
+        "ign": { "type": "string", "description": "Free Fire In-Game Name." },
+        "ffUid": { "type": "string", "description": "Free Fire numeric player UID." },
+        "teamName": { "type": "string", "description": "Optional squad or clan name." },
+        "role": { "type": "string", "enum": ["player", "admin"], "description": "Account role." },
+        "accountStatus": { "type": "string", "enum": ["active", "banned"], "description": "Account status managed by admins." },
+        "walletBalance": { "type": "integer", "description": "Virtual FF Battle Coins balance." },
+        "matchesPlayed": { "type": "integer", "description": "Total tournaments joined." },
+        "wins": { "type": "integer", "description": "Total tournaments won." },
+        "totalKills": { "type": "integer", "description": "Total recorded eliminations." },
+        "totalEarned": { "type": "integer", "description": "Total prize coins earned." },
+        "lastBonusDate": { "type": "string", "description": "Optional YYYY-MM-DD date of last daily coin bonus claim." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update." }
+      },
+      "required": ["userId", "displayName", "email", "ign", "ffUid", "role", "accountStatus", "walletBalance", "matchesPlayed", "wins", "totalKills", "totalEarned", "createdAt", "updatedAt"]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "Immutable append-only ledger entry for virtual FF Battle Coins.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "type": { "type": "string", "enum": ["WELCOME", "DAILY_BONUS", "DEPOSIT", "WITHDRAW", "ENTRY_FEE", "PRIZE", "REFUND", "ADMIN_CREDIT", "ADMIN_DEBIT"] },
+        "direction": { "type": "string", "enum": ["CREDIT", "DEBIT"] },
+        "amount": { "type": "integer", "description": "Positive coin amount." },
+        "title": { "type": "string", "description": "Human-readable transaction label." },
+        "referenceId": { "type": "string", "description": "Optional related tournament ID." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["userId", "type", "direction", "amount", "title", "createdAt"]
+    },
+    "PaymentConfig": {
+      "title": "PaymentConfig",
+      "description": "Owner-controlled UPI ID, payee name, QR scanner image (Base64), payment note, and daily bonus toggle.",
+      "type": "object",
+      "properties": {
+        "upiId": { "type": "string", "description": "Owner UPI ID (e.g. name@upi)." },
+        "payeeName": { "type": "string", "description": "Owner payee display name." },
+        "qrBase64": { "type": "string", "description": "Optional compressed QR scanner image in Base64." },
+        "instructions": { "type": "string", "description": "Optional instructions shown to players." },
+        "minDeposit": { "type": "integer", "description": "Minimum coin request amount." },
+        "maxDeposit": { "type": "integer", "description": "Maximum coin request amount." },
+        "minWithdraw": { "type": "integer", "description": "Minimum coin withdrawal amount." },
+        "maxWithdraw": { "type": "integer", "description": "Maximum coin withdrawal amount." },
+        "paymentsEnabled": { "type": "boolean", "description": "Master deposit toggle controlled by owner." },
+        "withdrawEnabled": { "type": "boolean", "description": "Master withdrawal toggle controlled by owner." },
+        "dailyBonusEnabled": { "type": "boolean", "description": "Whether players can claim the daily +100 coin bonus." },
+        "updatedBy": { "type": "string", "description": "Owner Firebase Auth UID." },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["upiId", "payeeName", "minDeposit", "maxDeposit", "paymentsEnabled", "dailyBonusEnabled", "updatedBy", "updatedAt"]
+    },
+    "PaymentRequest": {
+      "title": "PaymentRequest",
+      "description": "Player UPI payment verification request reviewed exclusively by the owner admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "ign": { "type": "string" },
+        "ffUid": { "type": "string" },
+        "email": { "type": "string" },
+        "amount": { "type": "integer" },
+        "utrNumber": { "type": "string" },
+        "payerUpi": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "APPROVED", "REJECTED"] },
+        "adminNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "ign", "ffUid", "email", "amount", "utrNumber", "status", "createdAt", "updatedAt"]
+    },
+    "WithdrawRequest": {
+      "title": "WithdrawRequest",
+      "description": "Player UPI withdrawal request debited atomically on create and marked paid or refunded exclusively by the owner admin.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "ign": { "type": "string" },
+        "ffUid": { "type": "string" },
+        "email": { "type": "string" },
+        "amount": { "type": "integer" },
+        "upiId": { "type": "string" },
+        "accountName": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "PAID", "REJECTED"] },
+        "payoutUtr": { "type": "string" },
+        "adminNote": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "ign", "ffUid", "email", "amount", "upiId", "status", "createdAt", "updatedAt"]
+    },
+    "Tournament": {
+      "title": "Tournament",
+      "description": "Public tournament catalog item containing no PII or room credentials.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Tournament title." },
+        "mode": { "type": "string", "enum": ["BR", "CS"] },
+        "format": { "type": "string", "enum": ["SOLO", "DUO", "SQUAD"] },
+        "mapName": { "type": "string", "description": "Arena map name." },
+        "entryType": { "type": "string", "enum": ["FREE", "PAID"] },
+        "entryFee": { "type": "integer", "description": "Virtual coins required to enter." },
+        "prizePool": { "type": "integer", "description": "Total virtual coin prize pool." },
+        "perKillPrize": { "type": "integer", "description": "Coins awarded per elimination." },
+        "maxSlots": { "type": "integer", "description": "Maximum participants/teams." },
+        "filledSlots": { "type": "integer", "description": "Currently registered participants." },
+        "scheduleText": { "type": "string", "description": "Display match time text." },
+        "status": { "type": "string", "enum": ["UPCOMING", "LIVE", "COMPLETED"] },
+        "rulesText": { "type": "string", "description": "Optional match rules." },
+        "roomReleased": { "type": "boolean", "description": "Whether room ID/password is available to joined players." },
+        "winnerName": { "type": "string", "description": "Optional champion IGN." },
+        "winnerTeam": { "type": "string", "description": "Optional champion team." },
+        "runnerUpName": { "type": "string", "description": "Optional 2nd place IGN." },
+        "mvpName": { "type": "string", "description": "Optional MVP IGN." },
+        "createdBy": { "type": "string", "description": "Admin UID who created this tournament." },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "mode", "format", "mapName", "entryType", "entryFee", "prizePool", "perKillPrize", "maxSlots", "filledSlots", "scheduleText", "status", "roomReleased", "createdBy", "createdAt", "updatedAt"]
+    },
+    "RoomCredentials": {
+      "title": "RoomCredentials",
+      "description": "Private custom room ID and password accessible only to registered players and admins.",
+      "type": "object",
+      "properties": {
+        "roomId": { "type": "string" },
+        "roomPassword": { "type": "string" },
+        "note": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["roomId", "roomPassword", "updatedAt"]
+    },
+    "TournamentRegistration": {
+      "title": "TournamentRegistration",
+      "description": "Per-tournament registration record for a player.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "tournamentId": { "type": "string" },
+        "ign": { "type": "string" },
+        "ffUid": { "type": "string" },
+        "teamName": { "type": "string" },
+        "slotNumber": { "type": "integer" },
+        "kills": { "type": "integer" },
+        "rank": { "type": "integer" },
+        "prizeAwarded": { "type": "integer" },
+        "status": { "type": "string", "enum": ["JOINED", "PLAYED", "WINNER"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "tournamentId", "ign", "ffUid", "slotNumber", "kills", "rank", "prizeAwarded", "status", "createdAt"]
+    },
+    "UserMatchEntry": {
+      "title": "UserMatchEntry",
+      "description": "Denormalized match record stored under user scope for My Matches.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "tournamentId": { "type": "string" },
+        "tournamentTitle": { "type": "string" },
+        "mode": { "type": "string", "enum": ["BR", "CS"] },
+        "format": { "type": "string", "enum": ["SOLO", "DUO", "SQUAD"] },
+        "mapName": { "type": "string" },
+        "entryFee": { "type": "integer" },
+        "prizePool": { "type": "integer" },
+        "scheduleText": { "type": "string" },
+        "slotNumber": { "type": "integer" },
+        "matchStatus": { "type": "string", "enum": ["UPCOMING", "LIVE", "COMPLETED"] },
+        "kills": { "type": "integer" },
+        "rank": { "type": "integer" },
+        "prizeAwarded": { "type": "integer" },
+        "winnerName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "tournamentId", "tournamentTitle", "mode", "format", "mapName", "entryFee", "prizePool", "scheduleText", "slotNumber", "matchStatus", "kills", "rank", "prizeAwarded", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Player profiles with private email, wallet balance, and match stats."
+    },
+    "/users/{userId}/transactions/{txId}": {
+      "schema": { "$ref": "WalletTransaction" },
+      "description": "Immutable virtual coin wallet transaction history."
+    },
+    "/users/{userId}/registrations/{tournamentId}": {
+      "schema": { "$ref": "UserMatchEntry" },
+      "description": "Denormalized player match list for My Matches screen."
+    },
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "PaymentConfig" },
+      "description": "Owner-only payment config (UPI ID, payee name, QR scanner image, master toggles)."
+    },
+    "/paymentRequests/{requestId}": {
+      "schema": { "$ref": "PaymentRequest" },
+      "description": "UPI payment verification requests approved exclusively by the owner."
+    },
+    "/withdrawRequests/{requestId}": {
+      "schema": { "$ref": "WithdrawRequest" },
+      "description": "UPI withdrawal requests paid or refunded exclusively by the owner."
+    },
+    "/tournaments/{tournamentId}": {
+      "schema": { "$ref": "Tournament" },
+      "description": "Public tournament catalog."
+    },
+    "/tournaments/{tournamentId}/private/{docId}": {
+      "schema": { "$ref": "RoomCredentials" },
+      "description": "Private Room ID & Password protected for joined players and admins."
+    },
+    "/tournaments/{tournamentId}/registrations/{regUserId}": {
+      "schema": { "$ref": "TournamentRegistration" },
+      "description": "Registered player entries inside a tournament."
+    }
+  }
+}
