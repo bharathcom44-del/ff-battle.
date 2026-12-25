@@ -22,8 +22,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MonetizationOn
 import androidx.compose.material3.Button
@@ -34,6 +36,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,14 +45,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.example.data.CelebrationPreferences
 import com.example.data.DAILY_BONUS_COINS
 import com.example.data.UserProfile
 import com.example.data.WalletTransaction
+import com.example.ui.components.ConfettiCelebrationOverlay
 import com.example.ui.components.EmptyArenaState
 import com.example.ui.components.MiniStatTile
+import com.example.ui.components.RewardSoundPlayer
 import com.example.ui.state.UiState
 import com.example.ui.theme.ArenaBackground
 import com.example.ui.theme.ArenaBorder
@@ -65,6 +74,7 @@ import com.example.ui.theme.SkyCyan
 import com.example.ui.theme.TextMuted
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.viewmodel.RewardCelebrationEvent
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -81,7 +91,12 @@ fun WalletScreen(
     onCopied: (String) -> Unit,
     onSubmitPaymentRequest: (amount: Long, utrNumber: String, payerUpi: String, onDone: () -> Unit) -> Unit,
     onSubmitWithdrawRequest: (amount: Long, upiId: String, accountName: String, onDone: () -> Unit) -> Unit,
+    rewardCelebration: RewardCelebrationEvent? = null,
+    onTriggerCelebration: (title: String, amount: Long) -> Unit = { _, _ -> },
+    onClearCelebration: () -> Unit = {},
 ) {
+    val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
     val bonusClaimedToday = profile.lastBonusDate == today
     val dailyBonusEnabled = paymentConfig?.dailyBonusEnabled ?: true
@@ -89,17 +104,37 @@ fun WalletScreen(
     val withdrawEnabled = paymentConfig?.withdrawEnabled ?: true
     var showAddCoins by remember { mutableStateOf(false) }
     var showWithdraw by remember { mutableStateOf(false) }
+    var claimedPrizeTxIds by remember {
+        mutableStateOf(CelebrationPreferences.getClaimedPrizeTxIds(context))
+    }
+
+    LaunchedEffect(rewardCelebration?.id) {
+        if (rewardCelebration != null) {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            RewardSoundPlayer.playRewardFanfare(context)
+        }
+    }
 
     val myRequests = (myRequestsState as? UiState.Success)?.data ?: emptyList()
     val myWithdraws = (myWithdrawRequestsState as? UiState.Success)?.data ?: emptyList()
+    val allTransactions = (transactionsState as? UiState.Success)?.data ?: emptyList()
+    val unclaimedPrizes = remember(allTransactions, claimedPrizeTxIds) {
+        allTransactions.filter { tx ->
+            tx.type.equals("PRIZE", ignoreCase = true) &&
+                tx.direction.equals("CREDIT", ignoreCase = true) &&
+                tx.id.isNotBlank() &&
+                !claimedPrizeTxIds.contains(tx.id)
+        }
+    }
 
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(ArenaBackground),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(ArenaBackground),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
         item {
             Column {
                 Text("COIN WALLET", style = MaterialTheme.typography.headlineLarge, color = TextPrimary)
@@ -267,6 +302,96 @@ fun WalletScreen(
             }
         }
 
+        // Celebratory Claimable Tournament Rewards (real Firestore PRIZE credits)
+        if (unclaimedPrizes.isNotEmpty()) {
+            item {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(Icons.Rounded.EmojiEvents, null, tint = CyberGold, modifier = Modifier.size(20.dp))
+                    Text("TOURNAMENT REWARDS", style = MaterialTheme.typography.titleLarge, color = CyberGold)
+                }
+            }
+            items(unclaimedPrizes, key = { "prize_${it.id}" }) { prizeTx ->
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(
+                        1.5.dp,
+                        Brush.linearGradient(listOf(CyberGold, NeonMint, CoralFlame)),
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(Color(0xFF28200A), Color(0xFF102A24), Color(0xFF241729))
+                                )
+                            )
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp),
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Icon(Icons.Rounded.AutoAwesome, null, tint = NeonMint, modifier = Modifier.size(14.dp))
+                                Text(
+                                    text = "PRIZE READY!",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = NeonMint,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                            Text(
+                                text = prizeTx.title,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary,
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = "+${prizeTx.amount} FF Coins",
+                                fontFamily = MonoFontFamily,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = CyberGold,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        Button(
+                            onClick = {
+                                claimedPrizeTxIds = CelebrationPreferences.markPrizeClaimed(context, prizeTx.id)
+                                onTriggerCelebration("Tournament Reward Claimed", prizeTx.amount)
+                                onCopied("Celebrated +${prizeTx.amount} Coins prize!")
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CyberGold,
+                                contentColor = Color(0xFF1F1600),
+                            ),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("claim_prize_button_${prizeTx.id}"),
+                        ) {
+                            Text(
+                                text = "CLAIM",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Player's UPI Verification Requests (if any)
         if (myRequests.isNotEmpty()) {
             item {
@@ -408,15 +533,24 @@ fun WalletScreen(
         )
     }
 
-    if (showWithdraw) {
-        WithdrawSheet(
-            profile = profile,
-            paymentConfig = paymentConfig,
-            actionBusy = actionBusy,
-            onSubmit = { amount, upiId, accountName ->
-                onSubmitWithdrawRequest(amount, upiId, accountName) { showWithdraw = false }
-            },
-            onDismiss = { showWithdraw = false },
+        if (showWithdraw) {
+            WithdrawSheet(
+                profile = profile,
+                paymentConfig = paymentConfig,
+                actionBusy = actionBusy,
+                onSubmit = { amount, upiId, accountName ->
+                    onSubmitWithdrawRequest(amount, upiId, accountName) { showWithdraw = false }
+                },
+                onDismiss = { showWithdraw = false },
+            )
+        }
+
+        // Full-screen non-blocking confetti particle celebration overlay
+        ConfettiCelebrationOverlay(
+            triggerId = rewardCelebration?.id ?: 0,
+            rewardTitle = rewardCelebration?.title ?: "Reward Claimed",
+            coinsAmount = rewardCelebration?.amount ?: 0L,
+            onFinished = onClearCelebration,
         )
     }
 }

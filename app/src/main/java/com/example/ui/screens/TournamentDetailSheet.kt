@@ -70,14 +70,17 @@ import com.example.data.UserMatchEntry
 import com.example.data.UserProfile
 import com.example.ui.components.ArenaDrawableImage
 import com.example.ui.components.CopyableCredentialBox
+import com.example.ui.components.LiveRadarPulseBadge
 import com.example.ui.components.MiniStatTile
 import com.example.ui.components.SlotProgressBar
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TagBadge
+import com.example.ui.components.rememberBattleSfx
 import com.example.ui.theme.ArenaBackground
 import com.example.ui.theme.ArenaBorder
 import com.example.ui.theme.ArenaSurface
 import com.example.ui.theme.ArenaSurfaceContainer
+import com.example.ui.theme.BattleGradients
 import com.example.ui.theme.CoralFlame
 import com.example.ui.theme.CyberGold
 import com.example.ui.theme.ElectricIndigo
@@ -101,8 +104,10 @@ fun TournamentDetailSheet(
     onLoadRoom: () -> Unit,
     onJoin: (teamName: String) -> Unit,
     onCopied: (String) -> Unit,
+    onOpenLiveSpectator: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
+    val sfx = rememberBattleSfx()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isJoined = matchEntry != null
     val canAccessRoom = isJoined || isAdmin
@@ -244,7 +249,10 @@ fun TournamentDetailSheet(
                                 .height(48.dp)
                                 .clip(RoundedCornerShape(9.dp))
                                 .background(if (active) ElectricIndigo else Color.Transparent)
-                                .clickable { selectedTab = idx }
+                                .clickable {
+                                    sfx.tab()
+                                    selectedTab = idx
+                                }
                                 .testTag("detail_tab_${idx}"),
                             contentAlignment = Alignment.Center,
                         ) {
@@ -478,6 +486,66 @@ fun TournamentDetailSheet(
 
                 Spacer(Modifier.height(4.dp))
 
+                // Live Spectator Score Tracker shortcut
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = Color.Transparent,
+                    border = BorderStroke(
+                        1.dp,
+                        if (tournament.parsedStatus == TournamentStatus.LIVE) CoralFlame else ElectricIndigo.copy(alpha = 0.65f),
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable {
+                            sfx.click()
+                            onOpenLiveSpectator()
+                        }
+                        .testTag("detail_open_live_tracker"),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                if (tournament.parsedStatus == TournamentStatus.LIVE) {
+                                    BattleGradients.LiveRadarCardBrush
+                                } else {
+                                    BattleGradients.CyberSurfaceBrush
+                                }
+                            )
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            LiveRadarPulseBadge(
+                                size = 18.dp,
+                                color = if (tournament.parsedStatus == TournamentStatus.LIVE) CoralFlame else NeonMint,
+                            )
+                            Column {
+                                Text(
+                                    text = "LIVE SPECTATOR TRACKER",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = TextPrimary,
+                                )
+                                Text(
+                                    text = "Real-time kills, survival ranks & points",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                )
+                            }
+                        }
+                        Text(
+                            text = if (isAdmin) "MANAGE" else "OPEN",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (tournament.parsedStatus == TournamentStatus.LIVE) CoralFlame else NeonMint,
+                        )
+                    }
+                }
+
                 // Bottom Action CTA
                 when {
                     isJoined -> {
@@ -508,7 +576,10 @@ fun TournamentDetailSheet(
                     tournament.parsedStatus == TournamentStatus.UPCOMING && tournament.remainingSlots > 0L -> {
                         val hasEnoughCoins = tournament.entryFee == 0L || profile.walletBalance >= tournament.entryFee
                         Button(
-                            onClick = { onJoin(teamName) },
+                            onClick = {
+                                sfx.confirm()
+                                onJoin(teamName)
+                            },
                             enabled = !actionBusy && hasEnoughCoins && profile.accountActive,
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(

@@ -240,6 +240,19 @@ class FFBattleRepository(
             val batch = db.batch()
             batch.set(db.collection("users").document(uid), profilePayload)
             batch.set(txRef, txPayload)
+            val lbPayload = mutableMapOf<String, Any>(
+                "userId" to uid,
+                "ign" to cleanIgn,
+                "totalEarned" to 0L,
+                "totalKills" to 0L,
+                "wins" to 0L,
+                "matchesPlayed" to 0L,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (cleanTeam.isNotEmpty()) {
+                lbPayload["teamName"] = cleanTeam
+            }
+            batch.set(db.collection("leaderboard").document(uid), lbPayload)
             batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -271,14 +284,30 @@ class FFBattleRepository(
         return try {
             val uid = requireUserId()
             path = "users/$uid"
-            db.collection("users").document(uid).update(
+            val userRef = db.collection("users").document(uid)
+            val lbRef = db.collection("leaderboard").document(uid)
+            val lbExists = try { lbRef.get().await().exists() } catch (_: Exception) { false }
+            val batch = db.batch()
+            batch.update(
+                userRef,
                 mapOf(
                     "ign" to cleanIgn,
                     "ffUid" to cleanUid,
                     "teamName" to cleanTeam,
                     "updatedAt" to FieldValue.serverTimestamp(),
                 )
-            ).await()
+            )
+            if (lbExists) {
+                batch.update(
+                    lbRef,
+                    mapOf(
+                        "ign" to cleanIgn,
+                        "teamName" to cleanTeam,
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+            }
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -440,6 +469,17 @@ class FFBattleRepository(
                     )
                 )
             }
+            val lbRef = db.collection("leaderboard").document(uid)
+            val lbExists = try { lbRef.get().await().exists() } catch (_: Exception) { false }
+            if (lbExists) {
+                batch.update(
+                    lbRef,
+                    mapOf(
+                        "matchesPlayed" to FieldValue.increment(1L),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+            }
             batch.commit().await()
             Result.success(slotNumber)
         } catch (e: CancellationException) {
@@ -464,11 +504,13 @@ class FFBattleRepository(
         maxSlots: Long,
         scheduleText: String,
         rulesText: String,
+        scheduledDate: String = "",
     ): Result<Unit> {
         val cleanTitle = title.trim()
         val cleanMap = mapName.trim()
         val cleanSchedule = scheduleText.trim()
         val cleanRules = rulesText.trim()
+        val cleanDate = scheduledDate.trim().take(10)
         if (cleanTitle.length !in 3..80) {
             return Result.failure(IllegalArgumentException("Title must be 3 to 80 characters."))
         }
@@ -504,6 +546,9 @@ class FFBattleRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
+            if (cleanDate.matches(Regex("^\\d{4}-\\d{2}-\\d{2}$"))) {
+                payload["scheduledDate"] = cleanDate
+            }
             if (cleanRules.isNotEmpty()) {
                 payload["rulesText"] = cleanRules.take(500)
             }
@@ -657,6 +702,37 @@ class FFBattleRepository(
                     )
                 }
                 batch.update(userRef, userStats)
+                val lbRef = db.collection("leaderboard").document(winnerReg.userId)
+                val lbExists = try { lbRef.get().await().exists() } catch (_: Exception) { false }
+                if (lbExists) {
+                    val lbUpdate = mutableMapOf<String, Any>(
+                        "wins" to FieldValue.increment(1L),
+                        "totalKills" to FieldValue.increment(safeKills),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                    if (safePrize > 0L) {
+                        lbUpdate["totalEarned"] = FieldValue.increment(safePrize)
+                    }
+                    batch.update(lbRef, lbUpdate)
+                } else {
+                    val userSnap = try { userRef.get().await() } catch (_: Exception) { null }
+                    val baseWins = userSnap?.getLong("wins") ?: 0L
+                    val baseKills = userSnap?.getLong("totalKills") ?: 0L
+                    val baseEarned = userSnap?.getLong("totalEarned") ?: 0L
+                    val baseMatches = userSnap?.getLong("matchesPlayed") ?: 1L
+                    val lbPayload = mutableMapOf<String, Any>(
+                        "userId" to winnerReg.userId,
+                        "ign" to (userSnap?.getString("ign") ?: winnerReg.ign).take(30),
+                        "totalEarned" to (baseEarned + safePrize),
+                        "totalKills" to (baseKills + safeKills),
+                        "wins" to (baseWins + 1L),
+                        "matchesPlayed" to baseMatches.coerceAtLeast(1L),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                    val team = (userSnap?.getString("teamName") ?: winnerReg.teamName).trim().take(40)
+                    if (team.isNotEmpty()) lbPayload["teamName"] = team
+                    batch.set(lbRef, lbPayload)
+                }
             }
             batch.commit().await()
             Result.success(Unit)
@@ -1179,6 +1255,263 @@ class FFBattleRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ---- Global Leaderboard ----
+
+    fun observeLeaderboard(metric: LeaderboardMetric): Flow<List<LeaderboardEntry>> =
+        db.collection("leaderboard")
+            .orderBy(metric.firestoreField, Query.Direction.DESCENDING)
+            .limit(50)
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(LeaderboardEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+            .catch { error ->
+                val unwrapped = unwrapFirestoreError(error) ?: throw error
+                if (unwrapped is Exception && auth.currentUser != null) {
+                    handleFirestoreError(unwrapped, OperationType.LIST, "leaderboard")
+                }
+                throw error
+            }
+
+    suspend fun ensureMyLeaderboardEntry(profile: UserProfile): Result<Unit> {
+        val path = "leaderboard/${profile.userId}"
+        return try {
+            val uid = requireUserId()
+            if (uid != profile.userId) return Result.success(Unit)
+            val lbRef = db.collection("leaderboard").document(uid)
+            val snap = lbRef.get().await()
+            if (!snap.exists()) {
+                val payload = mutableMapOf<String, Any>(
+                    "userId" to uid,
+                    "ign" to profile.ign.take(30),
+                    "totalEarned" to if (isCurrentUserAdmin()) profile.totalEarned else 0L,
+                    "totalKills" to if (isCurrentUserAdmin()) profile.totalKills else 0L,
+                    "wins" to if (isCurrentUserAdmin()) profile.wins else 0L,
+                    "matchesPlayed" to if (isCurrentUserAdmin()) profile.matchesPlayed else 0L,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                )
+                if (profile.teamName.isNotBlank()) {
+                    payload["teamName"] = profile.teamName.trim().take(40)
+                }
+                lbRef.set(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncAllPlayersToLeaderboard(): Result<Int> {
+        if (!isCurrentUserAdmin()) {
+            return Result.failure(IllegalStateException("Only the admin can sync leaderboard stats."))
+        }
+        val path = "leaderboard"
+        return try {
+            requireUserId()
+            val usersSnap = db.collection("users").get().await()
+            val players = usersSnap.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            var count = 0
+            players.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { p ->
+                    val targetUid = p.userId.ifBlank { p.id }
+                    if (targetUid.isBlank() || p.ign.trim().length < 2) return@forEach
+                    val payload = mutableMapOf<String, Any>(
+                        "userId" to targetUid,
+                        "ign" to p.ign.trim().take(30),
+                        "totalEarned" to p.totalEarned.coerceIn(0L, 100000000L),
+                        "totalKills" to p.totalKills.coerceIn(0L, 1000000L),
+                        "wins" to p.wins.coerceIn(0L, 100000L),
+                        "matchesPlayed" to p.matchesPlayed.coerceIn(0L, 100000L),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                    if (p.teamName.isNotBlank()) {
+                        payload["teamName"] = p.teamName.trim().take(40)
+                    }
+                    batch.set(db.collection("leaderboard").document(targetUid), payload)
+                    count++
+                }
+                batch.commit().await()
+            }
+            Result.success(count)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ---- FCM Token Storage ----
+
+    suspend fun registerFcmToken(token: String): Result<Unit> {
+        val cleanToken = token.trim()
+        if (cleanToken.length < 16) return Result.success(Unit)
+        var path = "users/unknown/fcmTokens"
+        return try {
+            val uid = requireUserId()
+            val tokenDocId = com.example.notifications.FFBattleMessagingService.hashTokenId(cleanToken)
+            path = "users/$uid/fcmTokens/$tokenDocId"
+            db.collection("users").document(uid)
+                .collection("fcmTokens").document(tokenDocId)
+                .set(
+                    mapOf(
+                        "userId" to uid,
+                        "token" to cleanToken.take(512),
+                        "platform" to "android",
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ---- Live Spectator Score Tracker ----
+
+    fun observeLiveScores(tournamentId: String): Flow<List<LiveScoreEntry>> =
+        db.collection("tournaments").document(tournamentId).collection("liveScores")
+            .snapshots()
+            .map { snap ->
+                snap.toObjects(LiveScoreEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+            .catch { error ->
+                val unwrapped = unwrapFirestoreError(error) ?: throw error
+                if (unwrapped is Exception && auth.currentUser != null) {
+                    handleFirestoreError(unwrapped, OperationType.LIST, "tournaments/$tournamentId/liveScores")
+                }
+                throw error
+            }
+
+    suspend fun upsertLiveScore(
+        tournamentId: String,
+        entryId: String?,
+        playerUid: String,
+        ign: String,
+        teamName: String,
+        slotNumber: Long,
+        kills: Long,
+        survivalRank: Long,
+        aliveStatus: AliveStatus,
+    ): Result<Unit> {
+        if (!isCurrentUserAdmin()) {
+            return Result.failure(IllegalStateException("Only the owner admin can update live scores."))
+        }
+        val cleanIgn = ign.trim()
+        if (cleanIgn.length !in 2..30) {
+            return Result.failure(IllegalArgumentException("IGN must be 2 to 30 characters."))
+        }
+        val cleanTeam = teamName.trim().take(40)
+        val safeSlot = slotNumber.coerceIn(1L, 100L)
+        val safeKills = kills.coerceIn(0L, 100L)
+        val safeRank = survivalRank.coerceIn(0L, 100L)
+        val points = computeBattlePoints(safeKills, safeRank, aliveStatus)
+        val colRef = db.collection("tournaments").document(tournamentId).collection("liveScores")
+        val docRef = if (!entryId.isNullOrBlank()) colRef.document(entryId) else colRef.document()
+        val path = "tournaments/$tournamentId/liveScores/${docRef.id}"
+        return try {
+            requireUserId()
+            val payload = mutableMapOf<String, Any>(
+                "tournamentId" to tournamentId,
+                "ign" to cleanIgn,
+                "slotNumber" to safeSlot,
+                "kills" to safeKills,
+                "survivalRank" to safeRank,
+                "aliveStatus" to aliveStatus.name,
+                "points" to points,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+            if (playerUid.isNotBlank()) payload["playerUid"] = playerUid.take(128)
+            if (cleanTeam.isNotEmpty()) payload["teamName"] = cleanTeam
+            docRef.set(payload).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun seedLiveScoresFromRegistrations(tournamentId: String): Result<Int> {
+        if (!isCurrentUserAdmin()) {
+            return Result.failure(IllegalStateException("Only the owner admin can import live entries."))
+        }
+        val path = "tournaments/$tournamentId/liveScores"
+        return try {
+            requireUserId()
+            val tRef = db.collection("tournaments").document(tournamentId)
+            val regSnap = tRef.collection("registrations").get().await()
+            val regs = regSnap.toObjects(TournamentRegistration::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            if (regs.isEmpty()) {
+                return Result.success(0)
+            }
+            val existingIds = tRef.collection("liveScores").get().await().documents.map { it.id }.toSet()
+            var added = 0
+            val toAdd = regs.filter { it.userId.isNotBlank() && it.userId !in existingIds }
+            toAdd.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { reg ->
+                    val status = when {
+                        reg.status.equals("WINNER", ignoreCase = true) -> AliveStatus.WINNER
+                        else -> AliveStatus.ALIVE
+                    }
+                    val payload = mutableMapOf<String, Any>(
+                        "tournamentId" to tournamentId,
+                        "playerUid" to reg.userId.take(128),
+                        "ign" to reg.ign.trim().take(30).ifEmpty { "Player" },
+                        "slotNumber" to reg.slotNumber.coerceIn(1L, 100L),
+                        "kills" to reg.kills.coerceIn(0L, 100L),
+                        "survivalRank" to reg.rank.coerceIn(0L, 100L),
+                        "aliveStatus" to status.name,
+                        "points" to computeBattlePoints(reg.kills, reg.rank, status),
+                        "updatedAt" to FieldValue.serverTimestamp(),
+                    )
+                    if (reg.teamName.isNotBlank()) {
+                        payload["teamName"] = reg.teamName.trim().take(40)
+                    }
+                    batch.set(tRef.collection("liveScores").document(reg.userId), payload)
+                    added++
+                }
+                batch.commit().await()
+            }
+            Result.success(added)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteLiveScore(tournamentId: String, entryId: String): Result<Unit> {
+        if (!isCurrentUserAdmin()) {
+            return Result.failure(IllegalStateException("Only the owner admin can remove live entries."))
+        }
+        val path = "tournaments/$tournamentId/liveScores/$entryId"
+        return try {
+            requireUserId()
+            db.collection("tournaments").document(tournamentId)
+                .collection("liveScores").document(entryId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

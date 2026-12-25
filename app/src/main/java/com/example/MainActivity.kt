@@ -66,12 +66,18 @@ import com.example.data.Tournament
 import com.example.data.UserMatchEntry
 import com.example.data.authStateFlow
 import com.example.data.signOutUser
+import com.example.notifications.NotificationPreferences
+import com.example.notifications.RoomNotificationHelper
+import com.example.ui.components.rememberBattleSfx
 import com.example.ui.screens.AdminScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CompleteProfileScreen
 import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.LeaderboardScreen
+import com.example.ui.screens.LiveSpectatorScreen
 import com.example.ui.screens.MyMatchesScreen
 import com.example.ui.screens.ProfileScreen
+import com.example.ui.screens.ScheduleCalendarScreen
 import com.example.ui.screens.TournamentDetailSheet
 import com.example.ui.screens.WalletScreen
 import com.example.ui.state.UiState
@@ -87,6 +93,7 @@ import com.example.ui.viewmodel.FFBattleViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.messaging.messaging
 
 private enum class ArenaTab(
     val label: String,
@@ -102,19 +109,37 @@ private enum class ArenaTab(
 }
 
 class MainActivity : ComponentActivity() {
+    private val deepLinkTournamentId = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        RoomNotificationHelper.ensureChannel(this)
+        deepLinkTournamentId.value = intent?.getStringExtra(RoomNotificationHelper.EXTRA_TOURNAMENT_ID)
         enableEdgeToEdge()
         setContent {
             FFBattleTheme {
-                FFBattleRoot()
+                FFBattleRoot(
+                    deepLinkTournamentId = deepLinkTournamentId.value,
+                    onConsumeDeepLink = { deepLinkTournamentId.value = null },
+                )
             }
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra(RoomNotificationHelper.EXTRA_TOURNAMENT_ID)?.let { tid ->
+            deepLinkTournamentId.value = tid
         }
     }
 }
 
 @Composable
-private fun FFBattleRoot() {
+private fun FFBattleRoot(
+    deepLinkTournamentId: String?,
+    onConsumeDeepLink: () -> Unit,
+) {
     val auth = remember { Firebase.auth }
     val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
     val user = currentUser
@@ -128,6 +153,8 @@ private fun FFBattleRoot() {
                 userDisplayName = user.displayName ?: "",
                 userEmail = user.email ?: "",
                 emailVerified = user.isEmailVerified,
+                deepLinkTournamentId = deepLinkTournamentId,
+                onConsumeDeepLink = onConsumeDeepLink,
             )
         }
     }
@@ -139,6 +166,8 @@ private fun AuthenticatedArena(
     userDisplayName: String,
     userEmail: String,
     emailVerified: Boolean,
+    deepLinkTournamentId: String?,
+    onConsumeDeepLink: () -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -174,13 +203,54 @@ private fun AuthenticatedArena(
     val activeRoomCreds by viewModel.activeRoomCreds.collectAsStateWithLifecycle()
     val activeRoomLoading by viewModel.activeRoomLoading.collectAsStateWithLifecycle()
     val activeTournamentRegs by viewModel.activeTournamentRegs.collectAsStateWithLifecycle()
+    val leaderboardMetric by viewModel.selectedLeaderboardMetric.collectAsStateWithLifecycle()
+    val leaderboardState by viewModel.leaderboardState.collectAsStateWithLifecycle()
+    val liveScoresState by viewModel.liveScoresState.collectAsStateWithLifecycle()
+    val rewardCelebration by viewModel.rewardCelebration.collectAsStateWithLifecycle()
     val actionBusy by viewModel.actionBusy.collectAsStateWithLifecycle()
     val feedback by viewModel.feedbackMessage.collectAsStateWithLifecycle()
 
+    val sfx = rememberBattleSfx()
     val snackbarHostState = remember { SnackbarHostState() }
     var currentTab by remember { mutableStateOf(ArenaTab.HOME) }
     var selectedTournamentId by remember { mutableStateOf<String?>(null) }
+    var liveSpectatorTournamentId by remember { mutableStateOf<String?>(null) }
+    var showLeaderboard by remember { mutableStateOf(false) }
+    var showCalendar by remember { mutableStateOf(false) }
     var openAdminCreate by remember { mutableStateOf(false) }
+
+    LaunchedEffect(liveSpectatorTournamentId) {
+        val tid = liveSpectatorTournamentId
+        if (tid != null) {
+            viewModel.observeLiveScoresForTournament(tid)
+        } else {
+            viewModel.stopObservingLiveScores()
+        }
+    }
+
+    LaunchedEffect(deepLinkTournamentId) {
+        val tid = deepLinkTournamentId ?: return@LaunchedEffect
+        selectedTournamentId = tid
+        onConsumeDeepLink()
+    }
+
+    LaunchedEffect(currentUserId) {
+        if (NotificationPreferences.isAlertsEnabled(context)) {
+            NotificationPreferences.updateGlobalTopicSubscription(true)
+        }
+        NotificationPreferences.getCachedToken(context)?.let { cached ->
+            viewModel.registerFcmToken(cached)
+        }
+        try {
+            Firebase.messaging.token.addOnSuccessListener { token ->
+                if (token.isNotBlank()) {
+                    NotificationPreferences.saveCachedToken(context, token)
+                    viewModel.registerFcmToken(token)
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
 
     LaunchedEffect(feedback) {
         val msg = feedback ?: return@LaunchedEffect
@@ -247,6 +317,39 @@ private fun AuthenticatedArena(
                 val selectedTournament = remember(tournaments, selectedTournamentId) {
                     selectedTournamentId?.let { id -> tournaments.firstOrNull { it.id == id } }
                 }
+                val liveSpectatorTournament = remember(tournaments, liveSpectatorTournamentId) {
+                    liveSpectatorTournamentId?.let { id -> tournaments.firstOrNull { it.id == id } }
+                }
+                val showingSubScreen = showLeaderboard || showCalendar || liveSpectatorTournament != null
+
+                LaunchedEffect(profile.userId) {
+                    viewModel.ensureMyLeaderboardEntry(profile)
+                }
+
+                // Subscribe to joined tournament topics & fire alert when room credentials release
+                LaunchedEffect(tournaments, joinedIds) {
+                    if (joinedIds.isEmpty()) return@LaunchedEffect
+                    val alertsOn = NotificationPreferences.isAlertsEnabled(context)
+                    if (alertsOn) {
+                        joinedIds.forEach { NotificationPreferences.subscribeToTournamentTopic(it) }
+                    }
+                    tournaments.forEach { t ->
+                        if (joinedIds.contains(t.id) && t.roomReleased &&
+                            !NotificationPreferences.hasAlertedRoomRelease(context, t.id)
+                        ) {
+                            NotificationPreferences.markRoomReleaseAlerted(context, t.id)
+                            if (alertsOn) {
+                                RoomNotificationHelper.showRoomAlert(
+                                    context = context,
+                                    title = "Room ID Released: ${t.title}",
+                                    body = "Room ID & Password for ${t.mapName} (${t.scheduleText}) are ready! Tap to join.",
+                                    tournamentId = t.id,
+                                )
+                            }
+                            viewModel.emitFeedback("Room ID & Password released for ${t.title}!")
+                        }
+                    }
+                }
 
                 val openMatchEntry: (UserMatchEntry) -> Unit = { entry ->
                     selectedTournamentId = entry.tournamentId
@@ -264,7 +367,7 @@ private fun AuthenticatedArena(
                         contentWindowInsets = WindowInsets.safeDrawing,
                         snackbarHost = { SnackbarHost(snackbarHostState) },
                         bottomBar = {
-                            if (!useRail) {
+                            if (!useRail && !showingSubScreen) {
                                 NavigationBar(
                                     containerColor = ArenaSurface,
                                     tonalElevation = 0.dp,
@@ -274,7 +377,10 @@ private fun AuthenticatedArena(
                                         val selected = currentTab == tab
                                         NavigationBarItem(
                                             selected = selected,
-                                            onClick = { currentTab = tab },
+                                            onClick = {
+                                                sfx.tab()
+                                                currentTab = tab
+                                            },
                                             icon = {
                                                 Icon(
                                                     imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
@@ -307,7 +413,7 @@ private fun AuthenticatedArena(
                                 .fillMaxSize()
                                 .padding(innerPadding),
                         ) {
-                            if (useRail) {
+                            if (useRail && !showingSubScreen) {
                                 NavigationRail(
                                     containerColor = ArenaSurface,
                                     modifier = Modifier.statusBarsPadding(),
@@ -316,7 +422,10 @@ private fun AuthenticatedArena(
                                         val selected = currentTab == tab
                                         NavigationRailItem(
                                             selected = selected,
-                                            onClick = { currentTab = tab },
+                                            onClick = {
+                                                sfx.tab()
+                                                currentTab = tab
+                                            },
                                             icon = {
                                                 Icon(
                                                     imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
@@ -337,7 +446,59 @@ private fun AuthenticatedArena(
                             }
 
                             Box(modifier = Modifier.weight(1f)) {
-                                when (currentTab) {
+                                if (liveSpectatorTournament != null) {
+                                    LiveSpectatorScreen(
+                                        tournament = liveSpectatorTournament,
+                                        scoresState = liveScoresState,
+                                        isAdmin = isAdmin,
+                                        actionBusy = actionBusy,
+                                        onBack = { liveSpectatorTournamentId = null },
+                                        onSeedFromRegistrations = { viewModel.seedLiveScores(liveSpectatorTournament.id) },
+                                        onUpsertScore = { entryId, playerUid, ign, teamName, slot, kills, rank, status, quiet ->
+                                            viewModel.upsertLiveScore(
+                                                tournamentId = liveSpectatorTournament.id,
+                                                entryId = entryId,
+                                                playerUid = playerUid,
+                                                ign = ign,
+                                                teamName = teamName,
+                                                slotNumber = slot,
+                                                kills = kills,
+                                                survivalRank = rank,
+                                                aliveStatus = status,
+                                                quiet = quiet,
+                                            )
+                                        },
+                                        onDeleteScore = { entryId ->
+                                            viewModel.deleteLiveScore(liveSpectatorTournament.id, entryId)
+                                        },
+                                    )
+                                } else if (showCalendar) {
+                                    ScheduleCalendarScreen(
+                                        tournaments = tournaments,
+                                        joinedTournamentIds = joinedIds,
+                                        actionBusy = actionBusy,
+                                        onBack = { showCalendar = false },
+                                        onSelectTournament = { selectedTournamentId = it.id },
+                                        onPreRegister = { t ->
+                                            viewModel.joinTournament(t, profile, profile.teamName)
+                                        },
+                                        onWatchLive = { t ->
+                                            showCalendar = false
+                                            liveSpectatorTournamentId = t.id
+                                        },
+                                    )
+                                } else if (showLeaderboard) {
+                                    LeaderboardScreen(
+                                        currentUser = profile,
+                                        isAdmin = isAdmin,
+                                        selectedMetric = leaderboardMetric,
+                                        leaderboardState = leaderboardState,
+                                        actionBusy = actionBusy,
+                                        onSelectMetric = { viewModel.selectLeaderboardMetric(it) },
+                                        onSyncLeaderboard = { viewModel.syncAllPlayersToLeaderboard() },
+                                        onBack = { showLeaderboard = false },
+                                    )
+                                } else when (currentTab) {
                                     ArenaTab.HOME -> HomeScreen(
                                         profile = profile,
                                         isAdmin = isAdmin,
@@ -345,6 +506,9 @@ private fun AuthenticatedArena(
                                         joinedTournamentIds = joinedIds,
                                         onTournamentClick = { selectedTournamentId = it.id },
                                         onWalletClick = { currentTab = ArenaTab.WALLET },
+                                        onLeaderboardClick = { showLeaderboard = true },
+                                        onCalendarClick = { showCalendar = true },
+                                        onOpenLiveSpectator = { liveSpectatorTournamentId = it.id },
                                         onAdminCreateClick = {
                                             openAdminCreate = true
                                             currentTab = ArenaTab.ADMIN
@@ -387,6 +551,11 @@ private fun AuthenticatedArena(
                                                 onDone = onDone,
                                             )
                                         },
+                                        rewardCelebration = rewardCelebration,
+                                        onTriggerCelebration = { title, amt ->
+                                            viewModel.triggerCelebration(title, amt)
+                                        },
+                                        onClearCelebration = { viewModel.clearCelebration() },
                                     )
 
                                     ArenaTab.PROFILE -> ProfileScreen(
@@ -396,6 +565,7 @@ private fun AuthenticatedArena(
                                         onUpdateProfile = { ign, ffUid, team, onDone ->
                                             viewModel.updateProfile(ign, ffUid, team, onDone)
                                         },
+                                        onOpenLeaderboard = { showLeaderboard = true },
                                         onOpenAdminPanel = { currentTab = ArenaTab.ADMIN },
                                         onCopied = { viewModel.emitFeedback(it) },
                                         onSignOut = doSignOut,
@@ -416,9 +586,9 @@ private fun AuthenticatedArena(
                                             onEnsurePaymentsLoaded = { viewModel.ensureAdminPaymentsLoaded() },
                                             onEnsureWithdrawsLoaded = { viewModel.ensureAdminWithdrawsLoaded() },
                                             onObserveRegistrations = { viewModel.observeRegistrationsForTournament(it) },
-                                            onCreateTournament = { title, mode, format, mapName, entryType, entryFee, prizePool, perKill, maxSlots, schedule, rules, onDone ->
+                                            onCreateTournament = { title, mode, format, mapName, entryType, entryFee, prizePool, perKill, maxSlots, schedule, rules, scheduledDate, onDone ->
                                                 viewModel.createTournament(
-                                                    title, mode, format, mapName, entryType, entryFee, prizePool, perKill, maxSlots, schedule, rules, onDone
+                                                    title, mode, format, mapName, entryType, entryFee, prizePool, perKill, maxSlots, schedule, rules, scheduledDate, onDone
                                                 )
                                             },
                                             onUpdateStatus = { id, status -> viewModel.updateTournamentStatus(id, status) },
@@ -460,6 +630,9 @@ private fun AuthenticatedArena(
                                             onRejectWithdraw = { wreq, note ->
                                                 viewModel.rejectWithdrawAndRefund(wreq, note)
                                             },
+                                            onOpenLiveSpectator = { t ->
+                                                liveSpectatorTournamentId = t.id
+                                            },
                                             onMessage = { viewModel.emitFeedback(it) },
                                         )
                                     }
@@ -482,6 +655,11 @@ private fun AuthenticatedArena(
                                 viewModel.joinTournament(selectedTournament, profile, team)
                             },
                             onCopied = { viewModel.emitFeedback(it) },
+                            onOpenLiveSpectator = {
+                                val tid = selectedTournament.id
+                                selectedTournamentId = null
+                                liveSpectatorTournamentId = tid
+                            },
                             onDismiss = { selectedTournamentId = null },
                         )
                     }

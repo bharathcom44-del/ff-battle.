@@ -78,8 +78,25 @@ fun CreateTournamentDialog(
         maxSlots: Long,
         scheduleText: String,
         rulesText: String,
+        scheduledDate: String,
     ) -> Unit,
 ) {
+    val dateOptions = remember {
+        val isoFmt = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
+        val lblFmt = java.text.SimpleDateFormat("EEE d", java.util.Locale.US)
+        val cal = java.util.Calendar.getInstance()
+        List(7) { offset ->
+            val date = cal.time
+            val iso = isoFmt.format(date)
+            val label = when (offset) {
+                0 -> "Today"
+                1 -> "Tomorrow"
+                else -> lblFmt.format(date)
+            }
+            cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+            iso to label
+        }
+    }
     var title by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf(MatchMode.BR) }
     var format by remember { mutableStateOf(MatchFormat.SQUAD) }
@@ -89,6 +106,7 @@ fun CreateTournamentDialog(
     var prizePool by remember { mutableStateOf("1000") }
     var perKill by remember { mutableStateOf("20") }
     var maxSlots by remember { mutableStateOf("48") }
+    var scheduledDate by remember { mutableStateOf(dateOptions.first().first) }
     var scheduleText by remember { mutableStateOf("Today, 8:00 PM IST") }
     var rulesText by remember { mutableStateOf("No emulators or hacks. Join 10 min early.") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -271,6 +289,26 @@ fun CreateTournamentDialog(
                     )
                 }
 
+                Text("Schedule Date (Calendar)", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    dateOptions.forEach { (iso, label) ->
+                        FilterChip(
+                            selected = scheduledDate == iso,
+                            onClick = {
+                                scheduledDate = iso
+                                if (scheduleText.startsWith("Today") || scheduleText.startsWith("Tomorrow")) {
+                                    scheduleText = "$label, 8:00 PM IST"
+                                }
+                            },
+                            label = { Text(label) },
+                            colors = chipColors,
+                        )
+                    }
+                }
+
                 OutlinedTextField(
                     value = scheduleText,
                     onValueChange = { scheduleText = it.take(50) },
@@ -318,6 +356,7 @@ fun CreateTournamentDialog(
                             slotsVal,
                             scheduleText,
                             rulesText,
+                            scheduledDate,
                         )
                     }
                 },

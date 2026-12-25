@@ -326,3 +326,181 @@ test("Owner-only payment config & UPI payment request approval flow", async () =
     })
   );
 });
+
+test("Global leaderboard privacy, anti-tamper stats, and FCM token isolation", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const aliceDb = testEnv
+    .authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true })
+    .firestore();
+  const bobDb = testEnv
+    .authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true })
+    .firestore();
+  const ts = nowMinus(2000);
+
+  // Unauthenticated cannot read leaderboard
+  await assertFails(unauthDb.collection("leaderboard").get());
+
+  // Alice cannot fake initial wins or kills
+  await assertFails(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      ign: "AliceFF",
+      totalEarned: 99999,
+      totalKills: 500,
+      wins: 20,
+      matchesPlayed: 20,
+      updatedAt: ts,
+    })
+  );
+
+  // Alice can create her initial 0-stat entry
+  await assertSucceeds(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      ign: "AliceFF",
+      teamName: "Phoenix",
+      totalEarned: 0,
+      totalKills: 0,
+      wins: 0,
+      matchesPlayed: 0,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob can read and list leaderboard
+  await assertSucceeds(bobDb.collection("leaderboard").doc(ALICE_UID).get());
+  await assertSucceeds(bobDb.collection("leaderboard").orderBy("totalEarned", "desc").get());
+
+  // Alice can update IGN/teamName and increment matchesPlayed, cannot inflate wins/kills/earnings
+  await assertSucceeds(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).update({
+      ign: "AlicePro",
+      teamName: "PhoenixX",
+      updatedAt: nowMinus(1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).update({
+      matchesPlayed: 1,
+      updatedAt: nowMinus(900),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("leaderboard").doc(ALICE_UID).update({
+      wins: 10,
+      updatedAt: nowMinus(800),
+    })
+  );
+  await assertFails(
+    bobDb.collection("leaderboard").doc(ALICE_UID).update({
+      ign: "Hacked",
+      updatedAt: nowMinus(800),
+    })
+  );
+
+  // Admin can update winner stats
+  await assertSucceeds(
+    adminDb.collection("leaderboard").doc(ALICE_UID).update({
+      wins: 1,
+      totalKills: 8,
+      totalEarned: 500,
+      updatedAt: nowMinus(500),
+    })
+  );
+
+  // FCM tokens are owner-only
+  const tokenPayload = {
+    userId: ALICE_UID,
+    token: "sample_fcm_device_token_1234567890",
+    platform: "android",
+    updatedAt: ts,
+  };
+  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).collection("fcmTokens").doc("tok_1").set(tokenPayload));
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("fcmTokens").doc("tok_1").get());
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).collection("fcmTokens").doc("tok_1").set(tokenPayload));
+  await assertSucceeds(adminDb.collection("users").doc(ALICE_UID).collection("fcmTokens").doc("tok_1").get());
+});
+
+test("Live spectator score tracker access control and scheduledDate tournament support", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const aliceDb = testEnv
+    .authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true })
+    .firestore();
+  const ts = nowMinus(2000);
+
+  await assertSucceeds(
+    adminDb.collection("tournaments").doc("t_live").set({
+      title: "Bermuda Pro Scrim",
+      mode: "BR",
+      format: "SQUAD",
+      mapName: "Bermuda",
+      entryType: "FREE",
+      entryFee: 0,
+      prizePool: 1500,
+      perKillPrize: 25,
+      maxSlots: 48,
+      filledSlots: 0,
+      scheduleText: "Dec 26, 8:00 PM",
+      scheduledDate: "2026-12-26",
+      status: "LIVE",
+      roomReleased: true,
+      createdBy: ADMIN_UID,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  const scoreRef = adminDb.collection("tournaments").doc("t_live").collection("liveScores").doc(ALICE_UID);
+  const aliceScoreRef = aliceDb.collection("tournaments").doc("t_live").collection("liveScores").doc(ALICE_UID);
+  const unauthScoreRef = unauthDb.collection("tournaments").doc("t_live").collection("liveScores").doc(ALICE_UID);
+
+  // Admin creates live score
+  await assertSucceeds(
+    scoreRef.set({
+      tournamentId: "t_live",
+      playerUid: ALICE_UID,
+      ign: "AliceFF",
+      teamName: "Phoenix",
+      slotNumber: 1,
+      kills: 4,
+      survivalRank: 1,
+      aliveStatus: "ALIVE",
+      points: 16,
+      updatedAt: ts,
+    })
+  );
+
+  // Signed-in spectator can read & list liveScores; unauthenticated denied
+  await assertSucceeds(aliceScoreRef.get());
+  await assertSucceeds(aliceDb.collection("tournaments").doc("t_live").collection("liveScores").get());
+  await assertFails(unauthScoreRef.get());
+
+  // Non-admin cannot create, update, or delete live scores
+  await assertFails(
+    aliceScoreRef.update({
+      kills: 99,
+      points: 999,
+      updatedAt: nowMinus(500),
+    })
+  );
+  await assertFails(aliceScoreRef.delete());
+
+  // Admin can update & delete live scores
+  await assertSucceeds(
+    scoreRef.update({
+      kills: 7,
+      aliveStatus: "WINNER",
+      points: 25,
+      updatedAt: nowMinus(500),
+    })
+  );
+  await assertSucceeds(scoreRef.delete());
+});
+
+

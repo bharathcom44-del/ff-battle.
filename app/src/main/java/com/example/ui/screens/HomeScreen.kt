@@ -59,17 +59,23 @@ import com.example.data.MatchMode
 import com.example.data.Tournament
 import com.example.data.TournamentStatus
 import com.example.data.UserProfile
+import androidx.compose.material.icons.rounded.CalendarMonth
 import com.example.ui.components.ArenaDrawableImage
+import com.example.ui.components.BattleFlameBadge
 import com.example.ui.components.CoinChip
 import com.example.ui.components.EmptyArenaState
+import com.example.ui.components.LiveRadarPulseBadge
 import com.example.ui.components.SlotProgressBar
+import com.example.ui.components.SquadModeEmblem
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TagBadge
+import com.example.ui.components.rememberBattleSfx
 import com.example.ui.state.UiState
 import com.example.ui.theme.ArenaBackground
 import com.example.ui.theme.ArenaBorder
 import com.example.ui.theme.ArenaSurface
 import com.example.ui.theme.ArenaSurfaceContainer
+import com.example.ui.theme.BattleGradients
 import com.example.ui.theme.CoralFlame
 import com.example.ui.theme.CyberGold
 import com.example.ui.theme.ElectricIndigo
@@ -89,12 +95,21 @@ fun HomeScreen(
     joinedTournamentIds: Set<String>,
     onTournamentClick: (Tournament) -> Unit,
     onWalletClick: () -> Unit,
+    onLeaderboardClick: () -> Unit = {},
+    onCalendarClick: () -> Unit = {},
+    onOpenLiveSpectator: (Tournament) -> Unit = {},
     onAdminCreateClick: () -> Unit,
 ) {
+    val sfx = rememberBattleSfx()
     var statusFilter by remember { mutableStateOf<TournamentStatus?>(null) }
     var modeFilter by remember { mutableStateOf<MatchMode?>(null) }
     var formatFilter by remember { mutableStateOf<MatchFormat?>(null) }
     var entryFilter by remember { mutableStateOf<EntryType?>(null) }
+
+    val heroBorderBrush = BattleGradients.rememberAnimatedNeonBorderBrush(
+        colors = listOf(CoralFlame, CyberGold, NeonMint, ElectricIndigo, CoralFlame),
+        durationMs = 4000,
+    )
 
     val allTournaments = (tournamentsState as? UiState.Success)?.data ?: emptyList()
     val liveMatch = remember(allTournaments) {
@@ -153,95 +168,140 @@ fun HomeScreen(
                         )
                     }
                 }
-                CoinChip(
-                    coins = profile.walletBalance,
-                    onClick = onWalletClick,
-                    modifier = Modifier.testTag("home_wallet_chip"),
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    androidx.compose.material3.IconButton(
+                        onClick = {
+                            sfx.click()
+                            onCalendarClick()
+                        },
+                        modifier = Modifier.testTag("home_calendar_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CalendarMonth,
+                            contentDescription = "Tournament Schedule Calendar",
+                            tint = NeonMint,
+                            modifier = Modifier.size(25.dp),
+                        )
+                    }
+                    androidx.compose.material3.IconButton(
+                        onClick = {
+                            sfx.click()
+                            onLeaderboardClick()
+                        },
+                        modifier = Modifier.testTag("home_leaderboard_button"),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.EmojiEvents,
+                            contentDescription = "Global Leaderboard",
+                            tint = CyberGold,
+                            modifier = Modifier.size(25.dp),
+                        )
+                    }
+                    CoinChip(
+                        coins = profile.walletBalance,
+                        onClick = {
+                            sfx.click()
+                            onWalletClick()
+                        },
+                        modifier = Modifier.testTag("home_wallet_chip"),
+                    )
+                }
             }
         }
 
-        // Hero Banner (inspired by Invader Esports reference)
+        // Hero Banner with dynamic Free Fire neon battle border & gradient overlay
         item {
-            Box(
+            Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp)
-                    .height(176.dp)
-                    .clip(RoundedCornerShape(18.dp))
+                    .height(182.dp)
                     .clickable {
-                        liveMatch?.let(onTournamentClick)
+                        sfx.click()
+                        if (liveMatch != null) onOpenLiveSpectator(liveMatch) else onCalendarClick()
                     },
+                shape = RoundedCornerShape(18.dp),
+                color = Color.Transparent,
+                border = BorderStroke(1.5.dp, heroBorderBrush),
             ) {
-                ArenaDrawableImage(
-                    resId = R.drawable.img_hero_battle,
-                    contentDescription = "Featured FF Battle Championship",
-                    modifier = Modifier.fillMaxSize(),
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.horizontalGradient(
-                                colors = listOf(
-                                    ArenaBackground.copy(alpha = 0.92f),
-                                    ArenaBackground.copy(alpha = 0.55f),
-                                    Color.Transparent,
-                                )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    ArenaDrawableImage(
+                        resId = R.drawable.img_hero_battle,
+                        contentDescription = "Featured FF Battle Championship",
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(BattleGradients.HeroOverlayBrush),
+                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            if (liveMatch != null) {
+                                LiveRadarPulseBadge(size = 16.dp, color = CoralFlame)
+                            } else {
+                                BattleFlameBadge(size = 18.dp)
+                            }
+                            TagBadge(
+                                text = if (liveMatch != null) "LIVE NOW" else "ARENA OPEN",
+                                color = if (liveMatch != null) NeonMint else CoralFlame,
                             )
-                        ),
-                )
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TagBadge(
-                            text = if (liveMatch != null) "LIVE NOW" else "ARENA OPEN",
-                            color = if (liveMatch != null) NeonMint else CoralFlame,
-                        )
-                        TagBadge(text = "BR & CS", color = ElectricIndigo)
-                    }
-                    Column {
-                        Text(
-                            text = liveMatch?.title ?: "DAILY FF TOURNAMENTS",
-                            style = MaterialTheme.typography.headlineLarge,
-                            color = TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = liveMatch?.let {
-                                "${it.mapName} • ${it.parsedFormat.label} • Prize ${it.prizePool} Coins"
-                            } ?: "Solo, Duo & Squad custom rooms • Instant room ID & results",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary,
-                            maxLines = 2,
-                        )
+                            TagBadge(text = "BR & CS", color = ElectricIndigo)
+                        }
+                        Column {
+                            Text(
+                                text = liveMatch?.title ?: "DAILY FF TOURNAMENTS",
+                                style = MaterialTheme.typography.headlineLarge,
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = liveMatch?.let {
+                                    "${it.mapName} • ${it.parsedFormat.label} • Prize ${it.prizePool} Coins"
+                                } ?: "Tap to open the Match Schedule Calendar & pre-register",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                                maxLines = 2,
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Live strip banner when a live match exists
+        // Live strip banner when a live match exists — opens Live Spectator Tracker directly
         if (liveMatch != null) {
             item {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .clickable { onTournamentClick(liveMatch) }
+                        .clickable {
+                            sfx.click()
+                            onOpenLiveSpectator(liveMatch)
+                        }
                         .testTag("home_live_strip"),
-                    color = ArenaSurfaceContainer,
+                    color = Color.Transparent,
                     shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, NeonMint.copy(alpha = 0.45f)),
+                    border = BorderStroke(1.dp, CoralFlame.copy(alpha = 0.65f)),
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .background(BattleGradients.LiveRadarCardBrush)
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -251,7 +311,7 @@ fun HomeScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                             modifier = Modifier.weight(1f),
                         ) {
-                            StatusPill(TournamentStatus.LIVE)
+                            LiveRadarPulseBadge(size = 18.dp, color = CoralFlame)
                             Column {
                                 Text(
                                     text = liveMatch.title,
@@ -261,17 +321,26 @@ fun HomeScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = "${liveMatch.mapName} • ${liveMatch.filledSlots}/${liveMatch.maxSlots} players",
+                                    text = "Live kills & survival rankings • ${liveMatch.mapName}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
-                        Text(
-                            text = "VIEW",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = NeonMint,
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = CoralFlame,
+                        ) {
+                            Text(
+                                text = "WATCH LIVE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -301,7 +370,10 @@ fun HomeScreen(
                             .height(44.dp)
                             .clip(RoundedCornerShape(9.dp))
                             .background(if (selected) ElectricIndigo else Color.Transparent)
-                            .clickable { statusFilter = status }
+                            .clickable {
+                                sfx.tab()
+                                statusFilter = status
+                            }
                             .testTag("home_status_${label.lowercase()}"),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -335,7 +407,10 @@ fun HomeScreen(
                 MatchMode.entries.forEach { mode ->
                     FilterChip(
                         selected = modeFilter == mode,
-                        onClick = { modeFilter = if (modeFilter == mode) null else mode },
+                        onClick = {
+                            sfx.tab()
+                            modeFilter = if (modeFilter == mode) null else mode
+                        },
                         label = { Text(mode.name, fontWeight = FontWeight.Bold) },
                         colors = chipColors,
                     )
@@ -343,7 +418,10 @@ fun HomeScreen(
                 MatchFormat.entries.forEach { fmt ->
                     FilterChip(
                         selected = formatFilter == fmt,
-                        onClick = { formatFilter = if (formatFilter == fmt) null else fmt },
+                        onClick = {
+                            sfx.tab()
+                            formatFilter = if (formatFilter == fmt) null else fmt
+                        },
                         label = { Text(fmt.label) },
                         colors = chipColors,
                     )
@@ -351,7 +429,10 @@ fun HomeScreen(
                 EntryType.entries.forEach { entry ->
                     FilterChip(
                         selected = entryFilter == entry,
-                        onClick = { entryFilter = if (entryFilter == entry) null else entry },
+                        onClick = {
+                            sfx.tab()
+                            entryFilter = if (entryFilter == entry) null else entry
+                        },
                         label = { Text(entry.label) },
                         colors = FilterChipDefaults.filterChipColors(
                             containerColor = ArenaSurface,
@@ -470,7 +551,10 @@ fun HomeScreen(
                         TournamentCard(
                             tournament = tournament,
                             joined = joinedTournamentIds.contains(tournament.id),
-                            onClick = { onTournamentClick(tournament) },
+                            onClick = {
+                                sfx.click()
+                                onTournamentClick(tournament)
+                            },
                             modifier = Modifier.padding(horizontal = 16.dp),
                         )
                     }
@@ -538,15 +622,21 @@ fun TournamentCard(
                             .align(Alignment.TopStart)
                             .padding(6.dp),
                     )
-                    Text(
-                        text = tournament.parsedFormat.name,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .padding(7.dp),
-                    )
+                    ) {
+                        SquadModeEmblem(format = tournament.format, size = 14.dp, tint = NeonMint)
+                        Text(
+                            text = tournament.parsedFormat.name,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
                 }
 
                 // Right info

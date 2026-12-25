@@ -66,9 +66,11 @@ import com.example.data.TournamentRegistration
 import com.example.data.TournamentStatus
 import com.example.data.UserProfile
 import com.example.ui.components.EmptyArenaState
+import com.example.ui.components.LiveRadarPulseBadge
 import com.example.ui.components.MiniStatTile
 import com.example.ui.components.StatusPill
 import com.example.ui.components.TagBadge
+import com.example.ui.components.rememberBattleSfx
 import com.example.ui.state.UiState
 import com.example.ui.theme.ArenaBackground
 import com.example.ui.theme.ArenaBorder
@@ -112,6 +114,7 @@ fun AdminScreen(
         maxSlots: Long,
         scheduleText: String,
         rulesText: String,
+        scheduledDate: String,
         onDone: () -> Unit,
     ) -> Unit,
     onUpdateStatus: (String, TournamentStatus) -> Unit,
@@ -125,8 +128,10 @@ fun AdminScreen(
     onRejectPayment: (com.example.data.PaymentRequest, String) -> Unit,
     onMarkWithdrawPaid: (com.example.data.WithdrawRequest, String, String) -> Unit,
     onRejectWithdraw: (com.example.data.WithdrawRequest, String) -> Unit,
+    onOpenLiveSpectator: (Tournament) -> Unit = {},
     onMessage: (String) -> Unit,
 ) {
+    val sfx = rememberBattleSfx()
     var selectedTab by remember { mutableIntStateOf(0) } // 0 = Matches, 1 = Payments, 2 = Players
     var showCreateDialog by remember { mutableStateOf(openCreateInitially) }
     var roomTarget by remember { mutableStateOf<Tournament?>(null) }
@@ -281,13 +286,27 @@ fun AdminScreen(
                     items(tournaments, key = { it.id }) { t ->
                         AdminTournamentCard(
                             tournament = t,
-                            onRoomClick = { roomTarget = t },
-                            onStatusToggle = { next -> onUpdateStatus(t.id, next) },
+                            onRoomClick = {
+                                sfx.click()
+                                roomTarget = t
+                            },
+                            onStatusToggle = { next ->
+                                sfx.confirm()
+                                onUpdateStatus(t.id, next)
+                            },
                             onWinnerClick = {
+                                sfx.click()
                                 onObserveRegistrations(t.id)
                                 winnerTarget = t
                             },
-                            onDeleteClick = { deleteTarget = t },
+                            onLiveScoresClick = {
+                                sfx.click()
+                                onOpenLiveSpectator(t)
+                            },
+                            onDeleteClick = {
+                                sfx.click()
+                                deleteTarget = t
+                            },
                         )
                     }
                 }
@@ -361,9 +380,9 @@ fun AdminScreen(
         CreateTournamentDialog(
             busy = actionBusy,
             onDismiss = { showCreateDialog = false },
-            onCreate = { title, mode, format, mapName, entryType, entryFee, prizePool, perKill, maxSlots, schedule, rules ->
+            onCreate = { title, mode, format, mapName, entryType, entryFee, prizePool, perKill, maxSlots, schedule, rules, scheduledDate ->
                 onCreateTournament(
-                    title, mode, format, mapName, entryType, entryFee, prizePool, perKill, maxSlots, schedule, rules
+                    title, mode, format, mapName, entryType, entryFee, prizePool, perKill, maxSlots, schedule, rules, scheduledDate
                 ) { showCreateDialog = false }
             },
         )
@@ -428,6 +447,7 @@ private fun AdminTournamentCard(
     onRoomClick: () -> Unit,
     onStatusToggle: (TournamentStatus) -> Unit,
     onWinnerClick: () -> Unit,
+    onLiveScoresClick: () -> Unit,
     onDeleteClick: () -> Unit,
 ) {
     Surface(
@@ -514,6 +534,28 @@ private fun AdminTournamentCard(
                     Spacer(Modifier.width(4.dp))
                     Text("WINNER", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 }
+            }
+
+            Button(
+                onClick = onLiveScoresClick,
+                shape = RoundedCornerShape(10.dp),
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ArenaSurfaceContainer,
+                    contentColor = CoralFlame,
+                ),
+                border = BorderStroke(1.dp, CoralFlame.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("admin_live_scores_${tournament.id}"),
+            ) {
+                LiveRadarPulseBadge(size = 15.dp, color = CoralFlame)
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "LIVE SCORES & TRACKER",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                )
             }
         }
     }

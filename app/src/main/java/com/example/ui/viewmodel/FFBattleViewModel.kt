@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.EntryType
 import com.example.data.FFBattleRepository
 import com.example.data.INITIAL_ADMIN_EMAIL
+import com.example.data.LeaderboardEntry
+import com.example.data.LeaderboardMetric
 import com.example.data.MatchFormat
 import com.example.data.MatchMode
 import com.example.data.RoomCredentials
@@ -15,15 +17,27 @@ import com.example.data.UserMatchEntry
 import com.example.data.UserProfile
 import com.example.data.WalletTransaction
 import com.example.data.unwrapFirestoreError
+import com.example.data.AliveStatus
+import com.example.data.LiveScoreEntry
+import com.example.notifications.NotificationPreferences
 import com.example.ui.state.UiState
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+
+data class RewardCelebrationEvent(
+    val id: Int,
+    val title: String,
+    val amount: Long,
+)
 
 class FFBattleViewModel(
     private val repository: FFBattleRepository,
@@ -152,8 +166,39 @@ class FFBattleViewModel(
     private val _actionBusy = MutableStateFlow(false)
     val actionBusy: StateFlow<Boolean> = _actionBusy.asStateFlow()
 
+    private val _selectedLeaderboardMetric = MutableStateFlow(LeaderboardMetric.WINNINGS)
+    val selectedLeaderboardMetric: StateFlow<LeaderboardMetric> = _selectedLeaderboardMetric.asStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val leaderboardState: StateFlow<UiState<List<LeaderboardEntry>>> =
+        _selectedLeaderboardMetric
+            .flatMapLatest { metric ->
+                repository.observeLeaderboard(metric)
+                    .map<List<LeaderboardEntry>, UiState<List<LeaderboardEntry>>> { UiState.Success(it) }
+                    .catch { error ->
+                        val root = unwrapFirestoreError(error) ?: throw error
+                        emit(UiState.Error(root.message ?: "Failed to load leaderboard"))
+                    }
+            }
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = UiState.Loading,
+            )
+
+    private val _rewardCelebration = MutableStateFlow<RewardCelebrationEvent?>(null)
+    val rewardCelebration: StateFlow<RewardCelebrationEvent?> = _rewardCelebration.asStateFlow()
+    private var nextCelebrationId = 1
+
     private val _feedbackMessage = MutableStateFlow<String?>(null)
     val feedbackMessage: StateFlow<String?> = _feedbackMessage.asStateFlow()
+
+    private val _liveScoresState = MutableStateFlow<UiState<List<LiveScoreEntry>>>(UiState.Loading)
+    val liveScoresState: StateFlow<UiState<List<LiveScoreEntry>>> = _liveScoresState.asStateFlow()
+    private var liveScoresJob: Job? = null
+    private var regsJob: Job? = null
+
+    private var leaderboardEnsuredForUser = false
 
     init {
         if (isBootstrappedAdmin) {
@@ -229,14 +274,96 @@ class FFBattleViewModel(
     }
 
     fun observeRegistrationsForTournament(tournamentId: String) {
+        regsJob?.cancel()
         _activeTournamentRegs.value = emptyList()
-        viewModelScope.launch {
+        regsJob = viewModelScope.launch {
             repository.observeTournamentRegistrations(tournamentId)
                 .catch { error ->
                     val root = unwrapFirestoreError(error) ?: throw error
                     _feedbackMessage.value = root.message ?: "Could not load players"
                 }
                 .collect { _activeTournamentRegs.value = it }
+        }
+    }
+
+    fun observeLiveScoresForTournament(tournamentId: String) {
+        liveScoresJob?.cancel()
+        _liveScoresState.value = UiState.Loading
+        liveScoresJob = viewModelScope.launch {
+            repository.observeLiveScores(tournamentId)
+                .map<List<LiveScoreEntry>, UiState<List<LiveScoreEntry>>> { UiState.Success(it) }
+                .catch { error ->
+                    val root = unwrapFirestoreError(error) ?: throw error
+                    emit(UiState.Error(root.message ?: "Failed to load live scores"))
+                }
+                .collect { _liveScoresState.value = it }
+        }
+    }
+
+    fun stopObservingLiveScores() {
+        liveScoresJob?.cancel()
+        liveScoresJob = null
+    }
+
+    fun upsertLiveScore(
+        tournamentId: String,
+        entryId: String?,
+        playerUid: String,
+        ign: String,
+        teamName: String,
+        slotNumber: Long,
+        kills: Long,
+        survivalRank: Long,
+        aliveStatus: AliveStatus,
+        quiet: Boolean = false,
+        onDone: () -> Unit = {},
+    ) {
+        if (!isBootstrappedAdmin) return
+        viewModelScope.launch {
+            repository.upsertLiveScore(
+                tournamentId = tournamentId,
+                entryId = entryId,
+                playerUid = playerUid,
+                ign = ign,
+                teamName = teamName,
+                slotNumber = slotNumber,
+                kills = kills,
+                survivalRank = survivalRank,
+                aliveStatus = aliveStatus,
+            )
+                .onSuccess {
+                    if (!quiet) _feedbackMessage.value = "Updated live score for $ign"
+                    onDone()
+                }
+                .onFailure {
+                    _feedbackMessage.value = it.localizedMessage ?: "Failed to update live score"
+                }
+        }
+    }
+
+    fun seedLiveScores(tournamentId: String) {
+        if (!isBootstrappedAdmin || _actionBusy.value) return
+        _actionBusy.value = true
+        viewModelScope.launch {
+            repository.seedLiveScoresFromRegistrations(tournamentId)
+                .onSuccess { added ->
+                    _feedbackMessage.value = if (added > 0) {
+                        "Imported $added joined player(s) to live tracker!"
+                    } else {
+                        "No new joined players to import."
+                    }
+                }
+                .onFailure {
+                    _feedbackMessage.value = it.localizedMessage ?: "Failed to import players."
+                }
+            _actionBusy.value = false
+        }
+    }
+
+    fun deleteLiveScore(tournamentId: String, entryId: String) {
+        if (!isBootstrappedAdmin) return
+        runAction(successMessage = "Removed player from live tracker.") {
+            repository.deleteLiveScore(tournamentId, entryId)
         }
     }
 
@@ -252,8 +379,58 @@ class FFBattleViewModel(
         }
     }
 
+    fun selectLeaderboardMetric(metric: LeaderboardMetric) {
+        _selectedLeaderboardMetric.value = metric
+    }
+
+    fun ensureMyLeaderboardEntry(profile: UserProfile) {
+        if (leaderboardEnsuredForUser) return
+        leaderboardEnsuredForUser = true
+        viewModelScope.launch {
+            repository.ensureMyLeaderboardEntry(profile)
+        }
+    }
+
+    fun syncAllPlayersToLeaderboard() {
+        if (!isBootstrappedAdmin || _actionBusy.value) return
+        _actionBusy.value = true
+        viewModelScope.launch {
+            repository.syncAllPlayersToLeaderboard()
+                .onSuccess { count ->
+                    _feedbackMessage.value = "Leaderboard synced for $count player(s)!"
+                }
+                .onFailure {
+                    _feedbackMessage.value = it.localizedMessage ?: "Failed to sync leaderboard."
+                }
+            _actionBusy.value = false
+        }
+    }
+
+    fun registerFcmToken(token: String) {
+        viewModelScope.launch {
+            repository.registerFcmToken(token)
+        }
+    }
+
+    fun triggerCelebration(title: String, amount: Long) {
+        _rewardCelebration.value = RewardCelebrationEvent(
+            id = nextCelebrationId++,
+            title = title,
+            amount = amount,
+        )
+    }
+
+    fun clearCelebration() {
+        _rewardCelebration.value = null
+    }
+
     fun claimDailyBonus(profile: UserProfile) {
-        runAction(successMessage = "+100 Daily Bonus Coins added!") {
+        runAction(
+            successMessage = "+100 Daily Bonus Coins added!",
+            onSuccess = {
+                triggerCelebration("Daily Bonus Claimed", com.example.data.DAILY_BONUS_COINS)
+            },
+        ) {
             repository.claimDailyBonus(profile)
         }
     }
@@ -269,7 +446,8 @@ class FFBattleViewModel(
         viewModelScope.launch {
             repository.joinTournament(tournament, profile, teamName)
                 .onSuccess { slot ->
-                    _feedbackMessage.value = "Joined ${tournament.title} (Slot #$slot)!"
+                    NotificationPreferences.subscribeToTournamentTopic(tournament.id)
+                    _feedbackMessage.value = "Joined ${tournament.title} (Slot #$slot)! Room alerts enabled."
                     loadRoomCredentials(tournament.id)
                     onDone()
                 }
@@ -292,6 +470,7 @@ class FFBattleViewModel(
         maxSlots: Long,
         scheduleText: String,
         rulesText: String,
+        scheduledDate: String = "",
         onDone: () -> Unit = {},
     ) {
         runAction(successMessage = "Tournament created!", onSuccess = onDone) {
@@ -307,6 +486,7 @@ class FFBattleViewModel(
                 maxSlots = maxSlots,
                 scheduleText = scheduleText,
                 rulesText = rulesText,
+                scheduledDate = scheduledDate,
             )
         }
     }

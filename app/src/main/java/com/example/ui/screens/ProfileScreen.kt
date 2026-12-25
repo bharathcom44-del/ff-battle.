@@ -1,8 +1,12 @@
 package com.example.ui.screens
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,7 +32,9 @@ import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.Groups
+import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.SportsEsports
 import androidx.compose.material3.AlertDialog
@@ -42,6 +48,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -59,15 +67,22 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.rounded.VolumeUp
 import com.example.R
+import com.example.data.SoundPreferences
 import com.example.data.UserProfile
+import com.example.notifications.NotificationPreferences
+import com.example.notifications.RoomNotificationHelper
 import com.example.ui.components.ArenaDrawableImage
+import com.example.ui.components.BooyahCrownBadge
 import com.example.ui.components.MiniStatTile
 import com.example.ui.components.TagBadge
+import com.example.ui.components.rememberBattleSfx
 import com.example.ui.theme.ArenaBackground
 import com.example.ui.theme.ArenaBorder
 import com.example.ui.theme.ArenaSurface
 import com.example.ui.theme.ArenaSurfaceContainer
+import com.example.ui.theme.BattleGradients
 import com.example.ui.theme.CoralFlame
 import com.example.ui.theme.CyberGold
 import com.example.ui.theme.ElectricIndigo
@@ -85,12 +100,32 @@ fun ProfileScreen(
     isAdmin: Boolean,
     actionBusy: Boolean,
     onUpdateProfile: (ign: String, ffUid: String, teamName: String, onDone: () -> Unit) -> Unit,
+    onOpenLeaderboard: () -> Unit = {},
     onOpenAdminPanel: () -> Unit,
     onCopied: (String) -> Unit,
     onSignOut: () -> Unit,
 ) {
     val context = LocalContext.current
+    val sfx = rememberBattleSfx()
     var showEditDialog by remember { mutableStateOf(false) }
+    var alertsEnabled by remember { mutableStateOf(NotificationPreferences.isAlertsEnabled(context)) }
+    var sfxEnabled by remember { mutableStateOf(SoundPreferences.isSfxEnabled(context)) }
+    var hasNotifPermission by remember { mutableStateOf(RoomNotificationHelper.hasNotificationPermission(context)) }
+
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasNotifPermission = granted
+        if (granted) {
+            alertsEnabled = true
+            NotificationPreferences.setAlertsEnabled(context, true)
+            onCopied("Room ID & Password alerts enabled!")
+        } else {
+            alertsEnabled = false
+            NotificationPreferences.setAlertsEnabled(context, false)
+            onCopied("Notification permission denied. Enable it in Settings for alerts.")
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -248,6 +283,175 @@ fun ProfileScreen(
                 MiniStatTile("KILLS", profile.totalKills.toString(), CoralFlame, Modifier.weight(1f))
                 MiniStatTile("EARNED", profile.totalEarned.toString(), CyberGold, Modifier.weight(1f))
                 MiniStatTile("COINS", profile.walletBalance.toString(), NeonMint, Modifier.weight(1f))
+            }
+        }
+
+        // Global Leaderboard Shortcut
+        item {
+            Surface(
+                color = CyberGold.copy(alpha = 0.12f),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenLeaderboard)
+                    .testTag("profile_open_leaderboard_button"),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Surface(
+                            color = CyberGold.copy(alpha = 0.2f),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                BooyahCrownBadge(size = 26.dp)
+                            }
+                        }
+                        Column {
+                            Text("GLOBAL LEADERBOARD", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
+                            Text("Top players ranked by winnings, kills & wins", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                        }
+                    }
+                    Text("VIEW", style = MaterialTheme.typography.labelLarge, color = CyberGold)
+                }
+            }
+        }
+
+        // Room & Push Notification Alerts Card
+        item {
+            Surface(
+                color = ArenaSurface,
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, ArenaBorder),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Rounded.NotificationsActive, null, tint = SkyCyan, modifier = Modifier.size(22.dp))
+                            Column {
+                                Text("ROOM ID & PASS ALERTS", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                Text(
+                                    text = if (alertsEnabled && hasNotifPermission) {
+                                        "FCM push alerts active for upcoming matches"
+                                    } else {
+                                        "Enable alerts for Room ID & Password drop times"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = alertsEnabled && hasNotifPermission,
+                            onCheckedChange = { wantEnable ->
+                                if (wantEnable) {
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        !RoomNotificationHelper.hasNotificationPermission(context)
+                                    ) {
+                                        notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    } else {
+                                        hasNotifPermission = true
+                                        alertsEnabled = true
+                                        NotificationPreferences.setAlertsEnabled(context, true)
+                                        onCopied("Room alerts enabled!")
+                                    }
+                                } else {
+                                    alertsEnabled = false
+                                    NotificationPreferences.setAlertsEnabled(context, false)
+                                    onCopied("Room alerts paused.")
+                                }
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = ArenaBackground,
+                                checkedTrackColor = NeonMint,
+                            ),
+                            modifier = Modifier.testTag("profile_room_alerts_switch"),
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                !RoomNotificationHelper.hasNotificationPermission(context)
+                            ) {
+                                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                            } else {
+                                val shown = RoomNotificationHelper.showRoomAlert(
+                                    context = context,
+                                    title = "FF Battle Room Alert",
+                                    body = "Your upcoming custom Room ID & Password alerts are active!",
+                                )
+                                onCopied(if (shown) "Test room alert sent!" else "Enable notifications in system settings.")
+                            }
+                        },
+                        border = BorderStroke(1.dp, SkyCyan.copy(alpha = 0.5f)),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = SkyCyan),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("profile_test_alert_button"),
+                    ) {
+                        Icon(Icons.Rounded.NotificationsActive, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("SEND TEST ROOM ALERT", style = MaterialTheme.typography.labelLarge)
+                    }
+                    HorizontalDivider(color = ArenaBorder)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Icon(Icons.Rounded.VolumeUp, null, tint = NeonMint, modifier = Modifier.size(22.dp))
+                            Column {
+                                Text("UI CLICK SOUND EFFECTS", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                                Text(
+                                    text = if (sfxEnabled) "Tactile click & confirm tones active" else "Sound effects muted",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = sfxEnabled,
+                            onCheckedChange = { enabled ->
+                                sfxEnabled = enabled
+                                SoundPreferences.setSfxEnabled(context, enabled)
+                                if (enabled) sfx.confirm()
+                                onCopied(if (enabled) "Sound effects enabled!" else "Sound effects muted.")
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = ArenaBackground,
+                                checkedTrackColor = NeonMint,
+                            ),
+                            modifier = Modifier.testTag("profile_sfx_switch"),
+                        )
+                    }
+                }
             }
         }
 

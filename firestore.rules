@@ -138,6 +138,7 @@ service cloud.firestore {
         data.maxSlots is int && data.maxSlots >= 2 && data.maxSlots <= 100 &&
         data.filledSlots is int && data.filledSlots >= 0 && data.filledSlots <= data.maxSlots &&
         data.scheduleText is string && data.scheduleText.size() >= 3 && data.scheduleText.size() <= 50 &&
+        (!('scheduledDate' in data) || (data.scheduledDate is string && data.scheduledDate.size() <= 10)) &&
         data.status in ['UPCOMING', 'LIVE', 'COMPLETED'] &&
         (!('rulesText' in data) || (data.rulesText is string && data.rulesText.size() <= 500)) &&
         data.roomReleased is bool &&
@@ -188,6 +189,37 @@ service cloud.firestore {
         data.prizeAwarded is int && data.prizeAwarded >= 0 && data.prizeAwarded <= 1000000 &&
         (!('winnerName' in data) || (data.winnerName is string && data.winnerName.size() <= 60)) &&
         isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.ign is string && data.ign.size() >= 2 && data.ign.size() <= 30 &&
+        (!('teamName' in data) || (data.teamName is string && data.teamName.size() <= 40)) &&
+        data.totalEarned is int && data.totalEarned >= 0 && data.totalEarned <= 100000000 &&
+        data.totalKills is int && data.totalKills >= 0 && data.totalKills <= 1000000 &&
+        data.wins is int && data.wins >= 0 && data.wins <= 100000 &&
+        data.matchesPlayed is int && data.matchesPlayed >= 0 && data.matchesPlayed <= 100000 &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFcmToken(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+        data.token is string && data.token.size() >= 16 && data.token.size() <= 512 &&
+        data.platform == 'android' &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLiveScore(data) {
+      return data.tournamentId is string && data.tournamentId.size() >= 1 && data.tournamentId.size() <= 128 &&
+        (!('playerUid' in data) || (data.playerUid is string && data.playerUid.size() <= 128)) &&
+        data.ign is string && data.ign.size() >= 2 && data.ign.size() <= 30 &&
+        (!('teamName' in data) || (data.teamName is string && data.teamName.size() <= 40)) &&
+        data.slotNumber is int && data.slotNumber >= 1 && data.slotNumber <= 100 &&
+        data.kills is int && data.kills >= 0 && data.kills <= 100 &&
+        data.survivalRank is int && data.survivalRank >= 0 && data.survivalRank <= 100 &&
+        data.aliveStatus in ['ALIVE', 'ELIMINATED', 'WINNER'] &&
+        data.points is int && data.points >= 0 && data.points <= 10000 &&
         isValidTimestamp(data.updatedAt);
     }
 
@@ -366,6 +398,58 @@ service cloud.firestore {
 
         allow delete: if isAdmin() && isValidId(userId) && isValidId(tournamentId);
       }
+
+      match /fcmTokens/{tokenId} {
+        allow get, list: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+
+        allow create, update: if isSignedIn() && isValidId(userId) && isValidId(tokenId) && isOwner(userId) &&
+          incoming().userId == userId &&
+          incoming().keys().hasAll(['userId', 'token', 'platform', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'token', 'platform', 'updatedAt']) &&
+          isValidFcmToken(incoming());
+
+        allow delete: if isSignedIn() && isValidId(userId) && isValidId(tokenId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // Public zero-PII global leaderboard (winnings, kills, wins, matchesPlayed)
+    match /leaderboard/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn() && isValidId(userId) &&
+        incoming().userId == userId &&
+        incoming().keys().hasAll(['userId', 'ign', 'totalEarned', 'totalKills', 'wins', 'matchesPlayed', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'ign', 'teamName', 'totalEarned', 'totalKills', 'wins', 'matchesPlayed', 'updatedAt']) &&
+        isValidLeaderboardEntry(incoming()) &&
+        (
+          isAdmin() ||
+          (isOwner(userId) &&
+            incoming().totalEarned == 0 &&
+            incoming().totalKills == 0 &&
+            incoming().wins == 0 &&
+            incoming().matchesPlayed == 0)
+        );
+
+      allow update: if isSignedIn() && isValidId(userId) &&
+        incoming().userId == existing().userId &&
+        incoming().keys().hasAll(['userId', 'ign', 'totalEarned', 'totalKills', 'wins', 'matchesPlayed', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'ign', 'teamName', 'totalEarned', 'totalKills', 'wins', 'matchesPlayed', 'updatedAt']) &&
+        isValidLeaderboardEntry(incoming()) &&
+        (
+          isAdmin() ||
+          (isOwner(userId) &&
+            incoming().totalEarned == existing().totalEarned &&
+            incoming().totalKills == existing().totalKills &&
+            incoming().wins == existing().wins &&
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['ign', 'teamName', 'updatedAt']) ||
+              (incoming().diff(existing()).affectedKeys().hasOnly(['matchesPlayed', 'updatedAt']) &&
+                incoming().matchesPlayed == existing().matchesPlayed + 1)
+            ))
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
     }
 
     match /tournaments/{tournamentId} {
@@ -374,7 +458,7 @@ service cloud.firestore {
 
       allow create: if isAdmin() && isValidId(tournamentId) &&
         incoming().keys().hasAll(['title', 'mode', 'format', 'mapName', 'entryType', 'entryFee', 'prizePool', 'perKillPrize', 'maxSlots', 'filledSlots', 'scheduleText', 'status', 'roomReleased', 'createdBy', 'createdAt', 'updatedAt']) &&
-        incoming().keys().hasOnly(['title', 'mode', 'format', 'mapName', 'entryType', 'entryFee', 'prizePool', 'perKillPrize', 'maxSlots', 'filledSlots', 'scheduleText', 'status', 'rulesText', 'roomReleased', 'winnerName', 'winnerTeam', 'runnerUpName', 'mvpName', 'createdBy', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['title', 'mode', 'format', 'mapName', 'entryType', 'entryFee', 'prizePool', 'perKillPrize', 'maxSlots', 'filledSlots', 'scheduleText', 'scheduledDate', 'status', 'rulesText', 'roomReleased', 'winnerName', 'winnerTeam', 'runnerUpName', 'mvpName', 'createdBy', 'createdAt', 'updatedAt']) &&
         incoming().createdBy == request.auth.uid &&
         incoming().filledSlots == 0 &&
         isValidTournament(incoming());
@@ -442,6 +526,19 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt;
 
         allow delete: if isAdmin() && isValidId(tournamentId) && isValidId(regUserId);
+      }
+
+      // Real-time zero-PII spectator live scores (readable by signed-in users, managed by owner admin)
+      match /liveScores/{entryId} {
+        allow get, list: if isSignedIn() && isValidId(tournamentId);
+
+        allow create, update: if isAdmin() && isValidId(tournamentId) && isValidId(entryId) &&
+          incoming().tournamentId == tournamentId &&
+          incoming().keys().hasAll(['tournamentId', 'ign', 'slotNumber', 'kills', 'survivalRank', 'aliveStatus', 'points', 'updatedAt']) &&
+          incoming().keys().hasOnly(['tournamentId', 'playerUid', 'ign', 'teamName', 'slotNumber', 'kills', 'survivalRank', 'aliveStatus', 'points', 'updatedAt']) &&
+          isValidLiveScore(incoming());
+
+        allow delete: if isAdmin() && isValidId(tournamentId) && isValidId(entryId);
       }
     }
   }

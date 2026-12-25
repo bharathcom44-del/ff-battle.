@@ -115,6 +115,7 @@
         "maxSlots": { "type": "integer", "description": "Maximum participants/teams." },
         "filledSlots": { "type": "integer", "description": "Currently registered participants." },
         "scheduleText": { "type": "string", "description": "Display match time text." },
+        "scheduledDate": { "type": "string", "description": "Optional YYYY-MM-DD tournament date for calendar scheduling." },
         "status": { "type": "string", "enum": ["UPCOMING", "LIVE", "COMPLETED"] },
         "rulesText": { "type": "string", "description": "Optional match rules." },
         "roomReleased": { "type": "boolean", "description": "Whether room ID/password is available to joined players." },
@@ -183,6 +184,52 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "tournamentId", "tournamentTitle", "mode", "format", "mapName", "entryFee", "prizePool", "scheduleText", "slotNumber", "matchStatus", "kills", "rank", "prizeAwarded", "createdAt", "updatedAt"]
+    },
+    "LeaderboardEntry": {
+      "title": "LeaderboardEntry",
+      "description": "Public zero-PII player ranking entry ordered by total winnings, kills, and tournament victories.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "ign": { "type": "string" },
+        "teamName": { "type": "string" },
+        "totalEarned": { "type": "integer" },
+        "totalKills": { "type": "integer" },
+        "wins": { "type": "integer" },
+        "matchesPlayed": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "ign", "totalEarned", "totalKills", "wins", "matchesPlayed", "updatedAt"]
+    },
+    "FcmToken": {
+      "title": "FcmToken",
+      "description": "Private device Firebase Cloud Messaging registration token for tournament room release alerts.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "token": { "type": "string" },
+        "platform": { "type": "string", "enum": ["android"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "token", "platform", "updatedAt"]
+    },
+    "LiveScoreEntry": {
+      "title": "LiveScoreEntry",
+      "description": "Real-time zero-PII custom room kill count and survival ranking entry visible to signed-in spectators and managed exclusively by the owner admin.",
+      "type": "object",
+      "properties": {
+        "tournamentId": { "type": "string" },
+        "playerUid": { "type": "string" },
+        "ign": { "type": "string" },
+        "teamName": { "type": "string" },
+        "slotNumber": { "type": "integer" },
+        "kills": { "type": "integer" },
+        "survivalRank": { "type": "integer" },
+        "aliveStatus": { "type": "string", "enum": ["ALIVE", "ELIMINATED", "WINNER"] },
+        "points": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tournamentId", "ign", "slotNumber", "kills", "survivalRank", "aliveStatus", "points", "updatedAt"]
     }
   },
   "firestore": {
@@ -221,6 +268,18 @@
     "/tournaments/{tournamentId}/registrations/{regUserId}": {
       "schema": { "$ref": "TournamentRegistration" },
       "description": "Registered player entries inside a tournament."
+    },
+    "/leaderboard/{userId}": {
+      "schema": { "$ref": "LeaderboardEntry" },
+      "description": "Public zero-PII global leaderboard entries ranked by winnings, kills, and wins."
+    },
+    "/users/{userId}/fcmTokens/{tokenId}": {
+      "schema": { "$ref": "FcmToken" },
+      "description": "Owner-only FCM device registration tokens for room release notifications."
+    },
+    "/tournaments/{tournamentId}/liveScores/{entryId}": {
+      "schema": { "$ref": "LiveScoreEntry" },
+      "description": "Real-time custom room spectator score tracker (kill counts, survival rank, alive status, points)."
     }
   }
 }
