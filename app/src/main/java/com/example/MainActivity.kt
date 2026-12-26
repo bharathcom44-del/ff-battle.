@@ -218,6 +218,7 @@ private fun AuthenticatedArena(
     var showLeaderboard by remember { mutableStateOf(false) }
     var showCalendar by remember { mutableStateOf(false) }
     var openAdminCreate by remember { mutableStateOf(false) }
+    var openAdminScanner by remember { mutableStateOf(false) }
 
     LaunchedEffect(liveSpectatorTournamentId) {
         val tid = liveSpectatorTournamentId
@@ -529,7 +530,6 @@ private fun AuthenticatedArena(
                                         myWithdrawRequestsState = myWithdrawRequestsState,
                                         transactionsState = transactionsState,
                                         actionBusy = actionBusy,
-                                        onClaimDailyBonus = { viewModel.claimDailyBonus(profile) },
                                         onCopied = { viewModel.emitFeedback(it) },
                                         onSubmitPaymentRequest = { amount, utr, payerUpi, onDone ->
                                             viewModel.submitPaymentRequest(
@@ -550,6 +550,11 @@ private fun AuthenticatedArena(
                                                 config = paymentConfig,
                                                 onDone = onDone,
                                             )
+                                        },
+                                        isAdmin = isAdmin,
+                                        onOpenAdminScanner = {
+                                            openAdminScanner = true
+                                            currentTab = ArenaTab.ADMIN
                                         },
                                         rewardCelebration = rewardCelebration,
                                         onTriggerCelebration = { title, amt ->
@@ -582,6 +587,8 @@ private fun AuthenticatedArena(
                                             actionBusy = actionBusy,
                                             openCreateInitially = openAdminCreate,
                                             onCreateConsumed = { openAdminCreate = false },
+                                            openPaymentsInitially = openAdminScanner,
+                                            onPaymentsConsumed = { openAdminScanner = false },
                                             onEnsurePlayersLoaded = { viewModel.ensureAdminPlayersLoaded() },
                                             onEnsurePaymentsLoaded = { viewModel.ensureAdminPaymentsLoaded() },
                                             onEnsureWithdrawsLoaded = { viewModel.ensureAdminWithdrawsLoaded() },
@@ -603,7 +610,7 @@ private fun AuthenticatedArena(
                                                 viewModel.adjustPlayerCoins(p, amt, credit, reason, onDone)
                                             },
                                             onTogglePlayerStatus = { viewModel.togglePlayerStatus(it) },
-                                            onSavePaymentConfig = { upiId, payeeName, qrBase64, instructions, minD, maxD, minW, maxW, payEnabled, wdEnabled, bonusEnabled ->
+                                            onSavePaymentConfig = { upiId, payeeName, qrBase64, instructions, minD, maxD, minW, maxW, coinInr, payEnabled, wdEnabled, bonusEnabled ->
                                                 viewModel.savePaymentConfig(
                                                     upiId = upiId,
                                                     payeeName = payeeName,
@@ -613,9 +620,10 @@ private fun AuthenticatedArena(
                                                     maxDeposit = maxD,
                                                     minWithdraw = minW,
                                                     maxWithdraw = maxW,
+                                                    coinValueInr = coinInr,
                                                     paymentsEnabled = payEnabled,
                                                     withdrawEnabled = wdEnabled,
-                                                    dailyBonusEnabled = bonusEnabled,
+                                                    dailyBonusEnabled = false,
                                                 )
                                             },
                                             onApprovePayment = { req, note ->

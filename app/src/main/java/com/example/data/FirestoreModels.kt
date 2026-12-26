@@ -89,7 +89,7 @@ data class UserProfile(
 data class WalletTransaction(
     @DocumentId val id: String = "",
     val userId: String = "",
-    val type: String = "WELCOME",
+    val type: String = "DEPOSIT",
     val direction: String = "CREDIT",
     val amount: Long = 0L,
     val title: String = "",
@@ -235,14 +235,18 @@ data class PaymentConfig(
     val maxDeposit: Long = 10000L,
     val minWithdraw: Long = 50L,
     val maxWithdraw: Long = 5000L,
+    val coinValueInr: Long = 1L,
     val paymentsEnabled: Boolean = true,
     val withdrawEnabled: Boolean = true,
-    val dailyBonusEnabled: Boolean = true,
+    val dailyBonusEnabled: Boolean = false,
     val updatedBy: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null,
 ) {
     val configured: Boolean
         get() = upiId.isNotBlank() || qrBase64.isNotBlank()
+
+    val effectiveCoinValueInr: Long
+        get() = coinValueInr.coerceIn(1L, 1000L)
 }
 
 @Keep
@@ -382,5 +386,6 @@ fun computeBattlePoints(kills: Long, survivalRank: Long, status: AliveStatus): L
 }
 
 const val INITIAL_ADMIN_EMAIL = "bharatchourasiya920@gmail.com"
-const val WELCOME_BONUS_COINS = 500L
-const val DAILY_BONUS_COINS = 100L
+const val WELCOME_BONUS_COINS = 0L
+const val DAILY_BONUS_COINS = 0L
+const val DEFAULT_COIN_VALUE_INR = 1L

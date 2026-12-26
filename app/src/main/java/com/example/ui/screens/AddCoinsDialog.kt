@@ -85,6 +85,8 @@ fun AddCoinsSheet(
     actionBusy: Boolean,
     onCopied: (String) -> Unit,
     onSubmitRequest: (amount: Long, utrNumber: String, payerUpi: String) -> Unit,
+    isAdmin: Boolean = false,
+    onOpenAdminScanner: (() -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -94,14 +96,17 @@ fun AddCoinsSheet(
     }
 
     var amountText by remember { mutableStateOf((paymentConfig?.minDeposit ?: 100L).coerceAtLeast(100L).toString()) }
-    var useAutoQr by remember(paymentConfig?.upiId) {
-        mutableStateOf(paymentConfig?.upiId?.let { isValidUpiIdFormat(it) } == true)
+    var useAutoQr by remember(paymentConfig?.qrBase64, paymentConfig?.upiId) {
+        val hasUploadedQr = paymentConfig?.qrBase64?.isNotBlank() == true
+        mutableStateOf(!hasUploadedQr && paymentConfig?.upiId?.let { isValidUpiIdFormat(it) } == true)
     }
     var utrText by remember { mutableStateOf("") }
     var payerUpi by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
+    val coinValueInr = paymentConfig?.effectiveCoinValueInr ?: 1L
     val selectedAmount = amountText.toLongOrNull() ?: 0L
+    val rupeePayable = selectedAmount * coinValueInr
     val autoQrBitmap = remember(paymentConfig?.upiId, paymentConfig?.payeeName, selectedAmount, profile.ign) {
         val upiId = paymentConfig?.upiId.orEmpty()
         if (!isValidUpiIdFormat(upiId)) null
@@ -109,7 +114,7 @@ fun AddCoinsSheet(
             val uri = buildUpiUriString(
                 upiId = upiId,
                 payeeName = paymentConfig?.payeeName.orEmpty(),
-                amount = selectedAmount.coerceAtLeast(0L),
+                amount = rupeePayable.coerceAtLeast(0L),
                 note = "FFBattle-${profile.ign}",
             )
             uri?.let { generateUpiQrBitmap(it, 512) }
@@ -147,7 +152,7 @@ fun AddCoinsSheet(
             ) {
                 Column {
                     Text("ADD COINS VIA UPI", style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
-                    Text("Official Owner UPI & QR Scanner", style = MaterialTheme.typography.bodySmall, color = NeonMint)
+                    Text("1 Coin = ₹$coinValueInr • Official Owner UPI & QR", style = MaterialTheme.typography.bodySmall, color = NeonMint)
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Rounded.Close, "Close", tint = TextSecondary)
@@ -169,11 +174,38 @@ fun AddCoinsSheet(
                         Icon(Icons.Rounded.QrCode2, null, tint = CoralFlame, modifier = Modifier.size(38.dp))
                         Text("UPI Not Set Up Yet", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
                         Text(
-                            "The app owner has not added their UPI ID or QR scanner yet. Please check back soon.",
+                            if (isAdmin) {
+                                "Upload your PhonePe/GPay/Paytm QR scanner or enter your UPI ID in the Admin Panel so players can pay and add coins."
+                            } else {
+                                "The app owner has not added their UPI ID or QR scanner yet. Please check back soon."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary,
                             textAlign = TextAlign.Center,
                         )
+                        if (isAdmin && onOpenAdminScanner != null) {
+                            Spacer(Modifier.height(4.dp))
+                            Button(
+                                onClick = onOpenAdminScanner,
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = NeonMint,
+                                    contentColor = OnNeonMint,
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("setup_qr_scanner_button"),
+                            ) {
+                                Icon(Icons.Rounded.QrCode2, null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    "SET UP MY QR SCANNER",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
                     }
                 }
             } else if (!paymentConfig.paymentsEnabled) {
@@ -199,24 +231,24 @@ fun AddCoinsSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         FilterChip(
-                            selected = useAutoQr,
-                            onClick = { useAutoQr = true },
-                            label = { Text(if (selectedAmount > 0L) "AUTO QR (₹$selectedAmount)" else "AUTO QR") },
-                            colors = FilterChipDefaults.filterChipColors(
-                                containerColor = ArenaSurfaceContainer,
-                                selectedContainerColor = NeonMint.copy(alpha = 0.2f),
-                                selectedLabelColor = NeonMint,
-                                labelColor = TextSecondary,
-                            ),
-                        )
-                        FilterChip(
                             selected = !useAutoQr,
                             onClick = { useAutoQr = false },
-                            label = { Text("OWNER QR") },
+                            label = { Text("OWNER SCANNER") },
                             colors = FilterChipDefaults.filterChipColors(
                                 containerColor = ArenaSurfaceContainer,
                                 selectedContainerColor = ElectricIndigo.copy(alpha = 0.28f),
                                 selectedLabelColor = SkyCyan,
+                                labelColor = TextSecondary,
+                            ),
+                        )
+                        FilterChip(
+                            selected = useAutoQr,
+                            onClick = { useAutoQr = true },
+                            label = { Text(if (rupeePayable > 0L) "AUTO QR (₹$rupeePayable)" else "AUTO QR") },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = ArenaSurfaceContainer,
+                                selectedContainerColor = NeonMint.copy(alpha = 0.2f),
+                                selectedLabelColor = NeonMint,
                                 labelColor = TextSecondary,
                             ),
                         )
@@ -241,10 +273,10 @@ fun AddCoinsSheet(
                         )
                     }
                     Text(
-                        text = if (useAutoQr && autoQrBitmap != null && selectedAmount > 0L) {
-                            "Scan with PhonePe, GPay, Paytm or BHIM to pay ₹$selectedAmount directly"
+                        text = if (useAutoQr && autoQrBitmap != null && rupeePayable > 0L) {
+                            "Scan with PhonePe, GPay, Paytm or BHIM to pay ₹$rupeePayable for $selectedAmount Coins"
                         } else {
-                            "Scan with PhonePe, GPay, Paytm or BHIM"
+                            "Scan with PhonePe, GPay, Paytm or BHIM (1 Coin = ₹$coinValueInr)"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = NeonMint,
@@ -302,7 +334,7 @@ fun AddCoinsSheet(
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { amountText = it.filter(Char::isDigit).take(7); error = null },
-                    label = { Text("Amount (Min ${paymentConfig.minDeposit} - Max ${paymentConfig.maxDeposit})") },
+                    label = { Text("Coins (Min ${paymentConfig.minDeposit} - Max ${paymentConfig.maxDeposit}) • ₹$rupeePayable") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     colors = fieldColors,
@@ -319,7 +351,7 @@ fun AddCoinsSheet(
                             val intent = buildUpiPaymentIntent(
                                 upiId = paymentConfig.upiId,
                                 payeeName = paymentConfig.payeeName,
-                                amount = amt,
+                                amount = amt * coinValueInr,
                                 note = "FFBattle-${profile.ign}",
                             )
                             if (intent == null) {

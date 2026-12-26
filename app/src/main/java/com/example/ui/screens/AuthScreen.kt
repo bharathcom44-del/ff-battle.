@@ -61,7 +61,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import com.example.R
-import com.example.data.WELCOME_BONUS_COINS
 import com.example.data.attemptAutoSignIn
 import com.example.data.onGoogleSignInClicked
 import com.example.ui.components.ArenaDrawableImage
@@ -227,20 +226,12 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                         text = if (selectedTab == 0) {
                             "Sign in with your Google account to view joined rooms, wallet coins, and live matches."
                         } else {
-                            "Register securely with Google, set your Free Fire IGN & UID, and claim 500 welcome coins."
+                            "Register securely with Google and set your Free Fire IGN & UID to enter tournaments."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextSecondary,
                         textAlign = TextAlign.Center,
                     )
-
-                    if (selectedTab == 1) {
-                        Spacer(Modifier.height(12.dp))
-                        TagBadge(
-                            text = "+$WELCOME_BONUS_COINS WELCOME COINS ON SIGN UP",
-                            color = CyberGold,
-                        )
-                    }
 
                     if (errorMessage != null) {
                         Spacer(Modifier.height(14.dp))
@@ -344,7 +335,7 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
             ) {
                 AuthHighlightPill("BR & CS", "Custom Rooms", NeonMint, Modifier.weight(1f))
                 AuthHighlightPill("SOLO-SQUAD", "Daily Cups", ElectricIndigo, Modifier.weight(1f))
-                AuthHighlightPill("500 COINS", "Bonus Wallet", CyberGold, Modifier.weight(1f))
+                AuthHighlightPill("1 COIN = ₹1", "UPI Wallet", CyberGold, Modifier.weight(1f))
             }
         }
     }
@@ -453,7 +444,7 @@ fun CompleteProfileScreen(
                     modifier = Modifier.size(16.dp),
                 )
                 Text(
-                    text = "+$WELCOME_BONUS_COINS Welcome Coins Included",
+                    text = "1 Coin = ₹1 • Add Coins via UPI",
                     style = MaterialTheme.typography.labelMedium,
                     color = CyberGold,
                 )

@@ -215,7 +215,7 @@ class FFBattleRepository(
                 "ffUid" to cleanUid,
                 "role" to role,
                 "accountStatus" to "active",
-                "walletBalance" to WELCOME_BONUS_COINS,
+                "walletBalance" to 0L,
                 "matchesPlayed" to 0L,
                 "wins" to 0L,
                 "totalKills" to 0L,
@@ -227,19 +227,8 @@ class FFBattleRepository(
                 profilePayload["teamName"] = cleanTeam
             }
 
-            val txRef = db.collection("users").document(uid).collection("transactions").document()
-            val txPayload = mapOf(
-                "userId" to uid,
-                "type" to "WELCOME",
-                "direction" to "CREDIT",
-                "amount" to WELCOME_BONUS_COINS,
-                "title" to "Welcome Bonus Coins",
-                "createdAt" to FieldValue.serverTimestamp(),
-            )
-
             val batch = db.batch()
             batch.set(db.collection("users").document(uid), profilePayload)
-            batch.set(txRef, txPayload)
             val lbPayload = mutableMapOf<String, Any>(
                 "userId" to uid,
                 "ign" to cleanIgn,
@@ -317,48 +306,10 @@ class FFBattleRepository(
         }
     }
 
-    // ---- Wallet Daily Bonus ----
+    // ---- Wallet Daily Bonus (Disabled: zero free coins policy) ----
 
-    suspend fun claimDailyBonus(profile: UserProfile): Result<Unit> {
-        val today = todayIsoDate()
-        if (profile.lastBonusDate == today) {
-            return Result.failure(IllegalStateException("Daily bonus already claimed today!"))
-        }
-        var path = "users/unknown"
-        return try {
-            val uid = requireUserId()
-            path = "users/$uid"
-            val userRef = db.collection("users").document(uid)
-            val txRef = userRef.collection("transactions").document()
-            val batch = db.batch()
-            batch.update(
-                userRef,
-                mapOf(
-                    "walletBalance" to profile.walletBalance + DAILY_BONUS_COINS,
-                    "lastBonusDate" to today,
-                    "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            )
-            batch.set(
-                txRef,
-                mapOf(
-                    "userId" to uid,
-                    "type" to "DAILY_BONUS",
-                    "direction" to "CREDIT",
-                    "amount" to DAILY_BONUS_COINS,
-                    "title" to "Daily Check-In Bonus",
-                    "createdAt" to FieldValue.serverTimestamp(),
-                )
-            )
-            batch.commit().await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, path)
-            Result.failure(e)
-        }
-    }
+    suspend fun claimDailyBonus(@Suppress("UNUSED_PARAMETER") profile: UserProfile): Result<Unit> =
+        Result.failure(IllegalStateException("Free daily bonus coins are disabled."))
 
     // ---- Join Tournament (Atomic Batch) ----
 
@@ -853,6 +804,7 @@ class FFBattleRepository(
         maxDeposit: Long,
         minWithdraw: Long,
         maxWithdraw: Long,
+        coinValueInr: Long,
         paymentsEnabled: Boolean,
         withdrawEnabled: Boolean,
         dailyBonusEnabled: Boolean,
@@ -872,6 +824,9 @@ class FFBattleRepository(
         if (minWithdraw !in 1L..100000L || maxWithdraw < minWithdraw || maxWithdraw > 1000000L) {
             return Result.failure(IllegalArgumentException("Enter valid min and max withdraw limits."))
         }
+        if (coinValueInr !in 1L..1000L) {
+            return Result.failure(IllegalArgumentException("Coin value must be between ₹1 and ₹1000."))
+        }
         if (qrBase64.length > 450000) {
             return Result.failure(IllegalArgumentException("QR image is too large."))
         }
@@ -885,9 +840,10 @@ class FFBattleRepository(
                 "maxDeposit" to maxDeposit,
                 "minWithdraw" to minWithdraw,
                 "maxWithdraw" to maxWithdraw,
+                "coinValueInr" to coinValueInr,
                 "paymentsEnabled" to paymentsEnabled,
                 "withdrawEnabled" to withdrawEnabled,
-                "dailyBonusEnabled" to dailyBonusEnabled,
+                "dailyBonusEnabled" to false,
                 "updatedBy" to uid,
                 "updatedAt" to FieldValue.serverTimestamp(),
             )

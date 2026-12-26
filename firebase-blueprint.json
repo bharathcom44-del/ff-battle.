@@ -41,7 +41,7 @@
     },
     "PaymentConfig": {
       "title": "PaymentConfig",
-      "description": "Owner-controlled UPI ID, payee name, QR scanner image (Base64), payment note, and daily bonus toggle.",
+      "description": "Owner-controlled UPI ID, payee name, QR scanner image (Base64), payment note, and master toggles.",
       "type": "object",
       "properties": {
         "upiId": { "type": "string", "description": "Owner UPI ID (e.g. name@upi)." },
@@ -52,9 +52,10 @@
         "maxDeposit": { "type": "integer", "description": "Maximum coin request amount." },
         "minWithdraw": { "type": "integer", "description": "Minimum coin withdrawal amount." },
         "maxWithdraw": { "type": "integer", "description": "Maximum coin withdrawal amount." },
+        "coinValueInr": { "type": "integer", "description": "Rupee value per 1 FF Coin (default 1, owner-controlled)." },
         "paymentsEnabled": { "type": "boolean", "description": "Master deposit toggle controlled by owner." },
         "withdrawEnabled": { "type": "boolean", "description": "Master withdrawal toggle controlled by owner." },
-        "dailyBonusEnabled": { "type": "boolean", "description": "Whether players can claim the daily +100 coin bonus." },
+        "dailyBonusEnabled": { "type": "boolean", "description": "Deprecated legacy field (always false; free daily bonus coins are disabled)." },
         "updatedBy": { "type": "string", "description": "Owner Firebase Auth UID." },
         "updatedAt": { "type": "string", "format": "date-time" }
       },

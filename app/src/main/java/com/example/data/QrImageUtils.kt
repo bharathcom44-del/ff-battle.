@@ -12,8 +12,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 
-private const val MAX_QR_DIMENSION = 420
-private const val JPEG_QUALITY = 76
+private const val MAX_QR_DIMENSION = 560
+private const val JPEG_QUALITY = 82
 private const val MAX_BASE64_LENGTH = 440_000
 
 suspend fun encodeQrImageUriToBase64(context: Context, uri: Uri): Result<String> =

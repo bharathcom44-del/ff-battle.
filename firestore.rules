@@ -38,11 +38,6 @@ service cloud.firestore {
       return ts is timestamp && ts <= request.time;
     }
 
-    function isDailyBonusAllowed() {
-      return !exists(/databases/$(database)/documents/appConfig/payment) ||
-        get(/databases/$(database)/documents/appConfig/payment).data.dailyBonusEnabled == true;
-    }
-
     function isValidUserProfile(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
         data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 60 &&
@@ -88,6 +83,7 @@ service cloud.firestore {
         (!('minWithdraw' in data) || (data.minWithdraw is int && data.minWithdraw >= 1 && data.minWithdraw <= 100000)) &&
         (!('maxWithdraw' in data) || (data.maxWithdraw is int && data.maxWithdraw >= 1 && data.maxWithdraw <= 1000000)) &&
         (!('minWithdraw' in data) || !('maxWithdraw' in data) || data.maxWithdraw >= data.minWithdraw) &&
+        (!('coinValueInr' in data) || (data.coinValueInr is int && data.coinValueInr >= 1 && data.coinValueInr <= 1000)) &&
         data.paymentsEnabled is bool &&
         (!('withdrawEnabled' in data) || data.withdrawEnabled is bool) &&
         data.dailyBonusEnabled is bool &&
@@ -223,13 +219,13 @@ service cloud.firestore {
         isValidTimestamp(data.updatedAt);
     }
 
-    // Owner-only app config (UPI ID, Payee Name, QR Scanner Base64, toggles)
+    // Owner-only app config (UPI ID, Payee Name, QR Scanner Base64, coin rate, toggles)
     match /appConfig/{configId} {
       allow get: if isSignedIn() && configId == 'payment';
       allow list: if isAdmin();
       allow create, update: if isAdmin() && configId == 'payment' &&
         incoming().keys().hasAll(['upiId', 'payeeName', 'minDeposit', 'maxDeposit', 'paymentsEnabled', 'dailyBonusEnabled', 'updatedBy', 'updatedAt']) &&
-        incoming().keys().hasOnly(['upiId', 'payeeName', 'qrBase64', 'instructions', 'minDeposit', 'maxDeposit', 'minWithdraw', 'maxWithdraw', 'paymentsEnabled', 'withdrawEnabled', 'dailyBonusEnabled', 'updatedBy', 'updatedAt']) &&
+        incoming().keys().hasOnly(['upiId', 'payeeName', 'qrBase64', 'instructions', 'minDeposit', 'maxDeposit', 'minWithdraw', 'maxWithdraw', 'coinValueInr', 'paymentsEnabled', 'withdrawEnabled', 'dailyBonusEnabled', 'updatedBy', 'updatedAt']) &&
         incoming().updatedBy == request.auth.uid &&
         isValidPaymentConfig(incoming());
       allow delete: if isAdmin() && isValidId(configId);
@@ -306,7 +302,8 @@ service cloud.firestore {
         incoming().wins == 0 &&
         incoming().totalKills == 0 &&
         incoming().totalEarned == 0 &&
-        ((incoming().role == 'player' && incoming().walletBalance == 500) || (isAdmin() && incoming().walletBalance >= 0 && incoming().walletBalance <= 100000)) &&
+        incoming().walletBalance == 0 &&
+        (incoming().role == 'player' || isAdmin()) &&
         isValidUserProfile(incoming());
 
       allow update: if isSignedIn() && isValidId(userId) && isValidUserProfile(incoming()) && (
@@ -329,14 +326,7 @@ service cloud.firestore {
               incoming().walletBalance < existing().walletBalance &&
               incoming().walletBalance >= 0 &&
               incoming().matchesPlayed == existing().matchesPlayed + 1) ||
-            // Action 4: Daily check-in coin bonus (+100 once per distinct YYYY-MM-DD date, only if owner enabled it)
-            (isDailyBonusAllowed() &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['walletBalance', 'lastBonusDate', 'updatedAt']) &&
-              incoming().lastBonusDate is string &&
-              incoming().lastBonusDate.size() == 10 &&
-              (!('lastBonusDate' in existing()) || incoming().lastBonusDate != existing().lastBonusDate) &&
-              incoming().walletBalance == existing().walletBalance + 100) ||
-            // Action 5: Hold coins for UPI withdrawal request (strict debit, cannot increase or go negative)
+            // Action 4: Hold coins for UPI withdrawal (strict debit, cannot increase or go negative)
             (isWithdrawAllowed() &&
               incoming().diff(existing()).affectedKeys().hasOnly(['walletBalance', 'updatedAt']) &&
               incoming().walletBalance < existing().walletBalance &&
@@ -359,8 +349,6 @@ service cloud.firestore {
           (
             isAdmin() ||
             (isOwner(userId) && (
-              (incoming().type == 'WELCOME' && incoming().direction == 'CREDIT' && incoming().amount == 500) ||
-              (isDailyBonusAllowed() && incoming().type == 'DAILY_BONUS' && incoming().direction == 'CREDIT' && incoming().amount == 100) ||
               (incoming().type == 'ENTRY_FEE' && incoming().direction == 'DEBIT' && incoming().amount >= 1) ||
               (isWithdrawAllowed() && incoming().type == 'WITHDRAW' && incoming().direction == 'DEBIT' && incoming().amount >= 1)
             ))

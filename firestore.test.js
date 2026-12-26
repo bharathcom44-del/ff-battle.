@@ -144,7 +144,8 @@ test("Player registration, PII isolation, and private room gate", async () => {
   const bobDb = testEnv.authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true }).firestore();
   const ts = nowMinus(2000);
 
-  await assertSucceeds(
+  // Player signup with free 500 welcome coins is strictly denied
+  await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).set({
       userId: ALICE_UID,
       displayName: "Alice",
@@ -160,6 +161,48 @@ test("Player registration, PII isolation, and private room gate", async () => {
       totalEarned: 0,
       createdAt: ts,
       updatedAt: ts,
+    })
+  );
+
+  // Player signup MUST start at 0 coins
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      email: "alice@example.com",
+      ign: "AliceFF",
+      ffUid: "123456789",
+      role: "player",
+      accountStatus: "active",
+      walletBalance: 0,
+      matchesPlayed: 0,
+      wins: 0,
+      totalKills: 0,
+      totalEarned: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Player cannot mint a WELCOME or DAILY_BONUS transaction
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("transactions").doc("tx_welcome_fake").set({
+      userId: ALICE_UID,
+      type: "WELCOME",
+      direction: "CREDIT",
+      amount: 500,
+      title: "Fake Welcome Bonus",
+      createdAt: ts,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).collection("transactions").doc("tx_daily_fake").set({
+      userId: ALICE_UID,
+      type: "DAILY_BONUS",
+      direction: "CREDIT",
+      amount: 100,
+      title: "Fake Daily Bonus",
+      createdAt: ts,
     })
   );
 
@@ -263,7 +306,7 @@ test("Owner-only payment config & UPI payment request approval flow", async () =
     })
   );
 
-  // Create Alice's profile
+  // Create Alice's profile with 0 free coins
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).set({
       userId: ALICE_UID,
@@ -273,7 +316,7 @@ test("Owner-only payment config & UPI payment request approval flow", async () =
       ffUid: "123456789",
       role: "player",
       accountStatus: "active",
-      walletBalance: 500,
+      walletBalance: 0,
       matchesPlayed: 0,
       wins: 0,
       totalKills: 0,
@@ -283,11 +326,11 @@ test("Owner-only payment config & UPI payment request approval flow", async () =
     })
   );
 
-  // When owner disables daily bonus, Alice cannot claim it
+  // Free daily bonus coins are permanently blocked
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
-      walletBalance: 600,
-      lastBonusDate: "2026-12-24",
+      walletBalance: 100,
+      lastBonusDate: "2026-12-26",
       updatedAt: nowMinus(1000),
     })
   );
@@ -502,5 +545,188 @@ test("Live spectator score tracker access control and scheduledDate tournament s
   );
   await assertSucceeds(scoreRef.delete());
 });
+
+test("Winning prize UPI withdrawal, owner QR scanner config, and diamond system removed", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const adminDb = testEnv
+    .authenticatedContext(ADMIN_UID, { email: ADMIN_EMAIL, email_verified: true })
+    .firestore();
+  const aliceDb = testEnv
+    .authenticatedContext(ALICE_UID, { email: "alice@example.com", email_verified: true })
+    .firestore();
+  const bobDb = testEnv
+    .authenticatedContext(BOB_UID, { email: "bob@example.com", email_verified: true })
+    .firestore();
+  const ts = nowMinus(4000);
+
+  // Owner uploads custom QR scanner image & sets 1 Coin = ₹1 with withdrawals enabled
+  await assertSucceeds(
+    adminDb.collection("appConfig").doc("payment").set({
+      upiId: "owner@upi",
+      payeeName: "Bharat FF Battle",
+      qrBase64: "CUSTOM_QR_SCANNER_BASE64",
+      instructions: "Scan my QR and submit 12-digit UTR.",
+      minDeposit: 10,
+      maxDeposit: 10000,
+      minWithdraw: 50,
+      maxWithdraw: 5000,
+      coinValueInr: 1,
+      paymentsEnabled: true,
+      withdrawEnabled: true,
+      dailyBonusEnabled: true,
+      updatedBy: ADMIN_UID,
+      updatedAt: ts,
+    })
+  );
+
+  // Non-admin cannot modify QR scanner or coin value
+  await assertFails(
+    aliceDb.collection("appConfig").doc("payment").update({
+      qrBase64: "FAKE_QR",
+      coinValueInr: 10,
+      updatedAt: nowMinus(1000),
+    })
+  );
+
+  // Create Alice profile with 0 free coins
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Alice",
+      email: "alice@example.com",
+      ign: "AliceFF",
+      ffUid: "123456789",
+      role: "player",
+      accountStatus: "active",
+      walletBalance: 0,
+      matchesPlayed: 0,
+      wins: 0,
+      totalKills: 0,
+      totalEarned: 0,
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Even when config doc has dailyBonusEnabled: true, player still CANNOT claim free +100 coins
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      walletBalance: 100,
+      lastBonusDate: "2026-12-26",
+      updatedAt: nowMinus(1200),
+    })
+  );
+
+  // Seed Alice with 500 earned prize coins (simulating owner-verified deposit / prize award)
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(ALICE_UID).update({
+      walletBalance: 500,
+      totalEarned: 500,
+    });
+  });
+
+  // Diamond exchange collection is completely locked/removed
+  await assertFails(
+    aliceDb.collection("diamondExchanges").doc("dx_removed").set({
+      userId: ALICE_UID,
+      ign: "AliceFF",
+      ffUid: "123456789",
+      email: "alice@example.com",
+      packId: "pack_100",
+      packName: "100 Diamonds",
+      diamonds: 100,
+      coinsCost: 100,
+      status: "PENDING",
+      createdAt: nowMinus(1000),
+      updatedAt: nowMinus(1000),
+    })
+  );
+
+  // Alice atomically submits a winning prize withdrawal request to her UPI
+  const batch = aliceDb.batch();
+  batch.set(aliceDb.collection("withdrawRequests").doc("wd_1"), {
+    userId: ALICE_UID,
+    ign: "AliceFF",
+    ffUid: "123456789",
+    email: "alice@example.com",
+    amount: 200,
+    upiId: "alice@ybl",
+    accountName: "Alice",
+    status: "PENDING",
+    createdAt: nowMinus(1000),
+    updatedAt: nowMinus(1000),
+  });
+  batch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    walletBalance: 300,
+    updatedAt: nowMinus(1000),
+  });
+  batch.set(aliceDb.collection("users").doc(ALICE_UID).collection("transactions").doc("tx_wd_1"), {
+    userId: ALICE_UID,
+    type: "WITHDRAW",
+    direction: "DEBIT",
+    amount: 200,
+    title: "Withdraw to alice@ybl",
+    referenceId: "wd_1",
+    createdAt: nowMinus(1000),
+  });
+  await assertSucceeds(batch.commit());
+
+  // Unauthenticated and Bob cannot read Alice's withdrawal request
+  await assertFails(unauthDb.collection("withdrawRequests").doc("wd_1").get());
+  await assertFails(bobDb.collection("withdrawRequests").doc("wd_1").get());
+
+  // Alice cannot self-mark PAID or request more than remaining balance
+  await assertFails(
+    aliceDb.collection("withdrawRequests").doc("wd_1").update({
+      status: "PAID",
+      updatedAt: nowMinus(500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("withdrawRequests").doc("wd_too_big").set({
+      userId: ALICE_UID,
+      ign: "AliceFF",
+      ffUid: "123456789",
+      email: "alice@example.com",
+      amount: 999,
+      upiId: "alice@ybl",
+      status: "PENDING",
+      createdAt: nowMinus(500),
+      updatedAt: nowMinus(500),
+    })
+  );
+
+  // Admin can mark PAID with payout UTR
+  await assertSucceeds(
+    adminDb.collection("withdrawRequests").doc("wd_1").update({
+      status: "PAID",
+      payoutUtr: "UTR412345678901",
+      adminNote: "Paid via UPI",
+      updatedAt: nowMinus(300),
+    })
+  );
+
+  // When owner disables withdrawals, Alice cannot create a new request
+  await assertSucceeds(
+    adminDb.collection("appConfig").doc("payment").update({
+      withdrawEnabled: false,
+      updatedAt: nowMinus(200),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("withdrawRequests").doc("wd_paused").set({
+      userId: ALICE_UID,
+      ign: "AliceFF",
+      ffUid: "123456789",
+      email: "alice@example.com",
+      amount: 50,
+      upiId: "alice@ybl",
+      status: "PENDING",
+      createdAt: nowMinus(100),
+      updatedAt: nowMinus(100),
+    })
+  );
+});
+
 
 

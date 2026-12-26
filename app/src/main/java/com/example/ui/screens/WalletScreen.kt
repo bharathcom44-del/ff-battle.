@@ -23,8 +23,6 @@ import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.CardGiftcard
-import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.MonetizationOn
@@ -52,13 +50,15 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.CelebrationPreferences
-import com.example.data.DAILY_BONUS_COINS
+import com.example.data.DEFAULT_COIN_VALUE_INR
 import com.example.data.UserProfile
 import com.example.data.WalletTransaction
 import com.example.ui.components.ConfettiCelebrationOverlay
 import com.example.ui.components.EmptyArenaState
 import com.example.ui.components.MiniStatTile
 import com.example.ui.components.RewardSoundPlayer
+import com.example.ui.components.TagBadge
+import com.example.ui.components.rememberBattleSfx
 import com.example.ui.state.UiState
 import com.example.ui.theme.ArenaBackground
 import com.example.ui.theme.ArenaBorder
@@ -87,19 +87,19 @@ fun WalletScreen(
     myWithdrawRequestsState: UiState<List<com.example.data.WithdrawRequest>>,
     transactionsState: UiState<List<WalletTransaction>>,
     actionBusy: Boolean,
-    onClaimDailyBonus: () -> Unit,
     onCopied: (String) -> Unit,
     onSubmitPaymentRequest: (amount: Long, utrNumber: String, payerUpi: String, onDone: () -> Unit) -> Unit,
     onSubmitWithdrawRequest: (amount: Long, upiId: String, accountName: String, onDone: () -> Unit) -> Unit,
+    isAdmin: Boolean = false,
+    onOpenAdminScanner: () -> Unit = {},
     rewardCelebration: RewardCelebrationEvent? = null,
     onTriggerCelebration: (title: String, amount: Long) -> Unit = { _, _ -> },
     onClearCelebration: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
-    val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
-    val bonusClaimedToday = profile.lastBonusDate == today
-    val dailyBonusEnabled = paymentConfig?.dailyBonusEnabled ?: true
+    val sfx = rememberBattleSfx()
+    val coinValueInr = paymentConfig?.effectiveCoinValueInr ?: DEFAULT_COIN_VALUE_INR
     val paymentsEnabled = paymentConfig?.paymentsEnabled ?: true
     val withdrawEnabled = paymentConfig?.withdrawEnabled ?: true
     var showAddCoins by remember { mutableStateOf(false) }
@@ -139,7 +139,7 @@ fun WalletScreen(
             Column {
                 Text("COIN WALLET", style = MaterialTheme.typography.headlineLarge, color = TextPrimary)
                 Text(
-                    "Add coins via owner's UPI/QR & track all transactions.",
+                    "Scan owner's QR to add coins & withdraw winning prize to UPI.",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary,
                 )
@@ -176,21 +176,30 @@ fun WalletScreen(
                                 Icon(Icons.Rounded.AccountBalanceWallet, null, tint = CyberGold, modifier = Modifier.size(22.dp))
                                 Text("AVAILABLE BALANCE", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                             }
-                            Text(
-                                text = "FF COINS",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = CyberGold,
-                            )
+                            TagBadge("1 COIN = ₹$coinValueInr", CyberGold)
                         }
 
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.MonetizationOn, null, tint = CyberGold, modifier = Modifier.size(36.dp))
-                            Spacer(Modifier.width(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.MonetizationOn, null, tint = CyberGold, modifier = Modifier.size(36.dp))
+                                Spacer(Modifier.width(10.dp))
+                                Text(
+                                    text = profile.walletBalance.toString(),
+                                    fontFamily = MonoFontFamily,
+                                    style = MaterialTheme.typography.displayLarge,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
                             Text(
-                                text = profile.walletBalance.toString(),
+                                text = "≈ ₹${profile.walletBalance * coinValueInr}",
                                 fontFamily = MonoFontFamily,
-                                style = MaterialTheme.typography.displayLarge,
-                                color = TextPrimary,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = NeonMint,
                                 fontWeight = FontWeight.Bold,
                             )
                         }
@@ -200,7 +209,7 @@ fun WalletScreen(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             Button(
-                                onClick = { showAddCoins = true },
+                                onClick = { sfx.click(); showAddCoins = true },
                                 enabled = paymentsEnabled && profile.accountActive,
                                 shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(
@@ -226,7 +235,7 @@ fun WalletScreen(
                             }
 
                             Button(
-                                onClick = { showWithdraw = true },
+                                onClick = { sfx.click(); showWithdraw = true },
                                 enabled = withdrawEnabled && profile.accountActive,
                                 shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(
@@ -248,40 +257,6 @@ fun WalletScreen(
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
-                                )
-                            }
-                        }
-
-                        if (dailyBonusEnabled) {
-                            Button(
-                                onClick = onClaimDailyBonus,
-                                enabled = !bonusClaimedToday && !actionBusy,
-                                shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = ElectricIndigo,
-                                    contentColor = Color.White,
-                                    disabledContainerColor = ArenaSurfaceContainer,
-                                    disabledContentColor = TextSecondary,
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("claim_daily_bonus_button"),
-                            ) {
-                                Icon(
-                                    if (bonusClaimedToday) Icons.Rounded.CheckCircle else Icons.Rounded.CardGiftcard,
-                                    null,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = if (bonusClaimedToday) {
-                                        "DAILY BONUS CLAIMED TODAY"
-                                    } else {
-                                        "CLAIM +$DAILY_BONUS_COINS DAILY COINS"
-                                    },
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
                                 )
                             }
                         }
@@ -464,7 +439,7 @@ fun WalletScreen(
                             }
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("₹${wreq.amount}", fontFamily = MonoFontFamily, style = MaterialTheme.typography.titleSmall, color = CyberGold, fontWeight = FontWeight.Bold)
+                            Text("₹${wreq.amount * coinValueInr}", fontFamily = MonoFontFamily, style = MaterialTheme.typography.titleSmall, color = CyberGold, fontWeight = FontWeight.Bold)
                             Text(wreq.parsedStatus.label.uppercase(), style = MaterialTheme.typography.labelSmall, color = badgeColor, fontWeight = FontWeight.Bold)
                         }
                     }
@@ -508,7 +483,7 @@ fun WalletScreen(
                         EmptyArenaState(
                             icon = Icons.Rounded.History,
                             title = "No Transactions Yet",
-                            subtitle = "Your welcome bonus, deposits, tournament entries, and prizes appear here.",
+                            subtitle = "Your deposits, tournament entries, withdrawals, and prizes appear here.",
                         )
                     }
                 } else {
@@ -528,6 +503,15 @@ fun WalletScreen(
             onCopied = onCopied,
             onSubmitRequest = { amount, utr, payerUpi ->
                 onSubmitPaymentRequest(amount, utr, payerUpi) { showAddCoins = false }
+            },
+            isAdmin = isAdmin,
+            onOpenAdminScanner = if (isAdmin) {
+                {
+                    showAddCoins = false
+                    onOpenAdminScanner()
+                }
+            } else {
+                null
             },
             onDismiss = { showAddCoins = false },
         )

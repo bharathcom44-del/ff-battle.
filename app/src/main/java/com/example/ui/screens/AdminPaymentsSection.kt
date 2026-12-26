@@ -66,6 +66,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.data.DEFAULT_COIN_VALUE_INR
 import com.example.data.PaymentConfig
 import com.example.data.PaymentRequest
 import com.example.data.PaymentRequestStatus
@@ -110,6 +111,7 @@ fun AdminPaymentsSection(
         maxDeposit: Long,
         minWithdraw: Long,
         maxWithdraw: Long,
+        coinValueInr: Long,
         paymentsEnabled: Boolean,
         withdrawEnabled: Boolean,
         dailyBonusEnabled: Boolean,
@@ -123,7 +125,7 @@ fun AdminPaymentsSection(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var sectionTab by remember { mutableIntStateOf(0) } // 0 = Settings, 1 = Deposits, 2 = Withdraws
+    var sectionTab by remember { mutableIntStateOf(0) } // 0 = Scanner & Rates, 1 = Deposits, 2 = Withdraws
 
     var upiId by remember(paymentConfig?.upiId) { mutableStateOf(paymentConfig?.upiId ?: "") }
     var payeeName by remember(paymentConfig?.payeeName) { mutableStateOf(paymentConfig?.payeeName ?: "FF Battle") }
@@ -135,9 +137,11 @@ fun AdminPaymentsSection(
     var maxDeposit by remember(paymentConfig?.maxDeposit) { mutableStateOf((paymentConfig?.maxDeposit ?: 10000L).toString()) }
     var minWithdraw by remember(paymentConfig?.minWithdraw) { mutableStateOf((paymentConfig?.minWithdraw ?: 50L).toString()) }
     var maxWithdraw by remember(paymentConfig?.maxWithdraw) { mutableStateOf((paymentConfig?.maxWithdraw ?: 5000L).toString()) }
+    var coinValueInrText by remember(paymentConfig?.coinValueInr) {
+        mutableStateOf((paymentConfig?.effectiveCoinValueInr ?: DEFAULT_COIN_VALUE_INR).toString())
+    }
     var paymentsEnabled by remember(paymentConfig?.paymentsEnabled) { mutableStateOf(paymentConfig?.paymentsEnabled ?: true) }
     var withdrawEnabled by remember(paymentConfig?.withdrawEnabled) { mutableStateOf(paymentConfig?.withdrawEnabled ?: true) }
-    var dailyBonusEnabled by remember(paymentConfig?.dailyBonusEnabled) { mutableStateOf(paymentConfig?.dailyBonusEnabled ?: true) }
     var qrProcessing by remember { mutableStateOf(false) }
     var formError by remember { mutableStateOf<String?>(null) }
 
@@ -194,16 +198,16 @@ fun AdminPaymentsSection(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             val subTabs = listOf(
-                "UPI SETUP",
-                if (pendingDeposits > 0) "DEPOSITS ($pendingDeposits)" else "DEPOSITS",
-                if (pendingWithdraws > 0) "WITHDRAW ($pendingWithdraws)" else "WITHDRAW",
+                "SCANNER",
+                if (pendingDeposits > 0) "ADD ($pendingDeposits)" else "ADD COINS",
+                if (pendingWithdraws > 0) "W/D ($pendingWithdraws)" else "WITHDRAW",
             )
             subTabs.forEachIndexed { idx, label ->
                 val active = sectionTab == idx
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(40.dp)
+                        .height(48.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(if (active) NeonMint else Color.Transparent)
                         .clickable { sectionTab = idx }
@@ -303,7 +307,7 @@ fun AdminPaymentsSection(
                                         contentPadding = PaddingValues(horizontal = 8.dp),
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(44.dp)
+                                            .height(48.dp)
                                             .testTag("admin_upload_qr_button"),
                                     ) {
                                         if (qrProcessing) {
@@ -312,7 +316,7 @@ fun AdminPaymentsSection(
                                             Icon(Icons.Rounded.Upload, null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
                                             Text(
-                                                if (uploadedQrPreview != null) "CHANGE QR PHOTO" else "UPLOAD QR (OPTIONAL)",
+                                                if (uploadedQrPreview != null) "CHANGE SCANNER QR" else "UPLOAD SCANNER QR",
                                                 style = MaterialTheme.typography.labelSmall,
                                             )
                                         }
@@ -325,11 +329,11 @@ fun AdminPaymentsSection(
                                             colors = ButtonDefaults.outlinedButtonColors(contentColor = CoralFlame),
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .height(40.dp),
+                                                .height(48.dp),
                                         ) {
                                             Icon(Icons.Rounded.Delete, null, modifier = Modifier.size(14.dp))
                                             Spacer(Modifier.width(4.dp))
-                                            Text("USE AUTO QR", style = MaterialTheme.typography.labelSmall)
+                                            Text("REMOVE QR PHOTO", style = MaterialTheme.typography.labelSmall)
                                         }
                                     }
                                 }
@@ -404,6 +408,20 @@ fun AdminPaymentsSection(
                                 )
                             }
 
+                            Text("Coin Value (Owner Control)", style = MaterialTheme.typography.labelSmall, color = CyberGold)
+                            OutlinedTextField(
+                                value = coinValueInrText,
+                                onValueChange = { coinValueInrText = it.filter(Char::isDigit).take(4); formError = null },
+                                label = { Text("1 Coin = ₹ (Rupees)") },
+                                supportingText = { Text("Default: 1 Coin = ₹1 (applies to deposits & withdrawals)", color = NeonMint) },
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                singleLine = true,
+                                colors = colors,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("admin_coin_value_inr_input"),
+                            )
+
                             OutlinedTextField(
                                 value = instructions,
                                 onValueChange = { instructions = it.take(300) },
@@ -444,19 +462,17 @@ fun AdminPaymentsSection(
                                     colors = SwitchDefaults.colors(checkedThumbColor = OnNeonMint, checkedTrackColor = NeonMint),
                                 )
                             }
-                            Row(
+                            Surface(
+                                color = ElectricIndigo.copy(alpha = 0.14f),
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(1.dp, ElectricIndigo.copy(alpha = 0.35f)),
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("Enable Daily +100 Bonus", style = MaterialTheme.typography.titleSmall, color = TextPrimary)
-                                    Text("Turn off to control all coins manually", style = MaterialTheme.typography.bodySmall, color = TextMuted)
-                                }
-                                Switch(
-                                    checked = dailyBonusEnabled,
-                                    onCheckedChange = { dailyBonusEnabled = it },
-                                    colors = SwitchDefaults.colors(checkedThumbColor = OnNeonMint, checkedTrackColor = NeonMint),
+                                Text(
+                                    text = "Zero Free Coins Active: New players start with 0 coins & daily free bonus is disabled.\nNote: Static UPI QR requires owner UTR approval in ADD COINS to stop fake payments. Automatic coin credit requires a payment gateway webhook (Razorpay / Cashfree / PhonePe PG).",
+                                    modifier = Modifier.padding(10.dp),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary,
                                 )
                             }
 
@@ -470,6 +486,7 @@ fun AdminPaymentsSection(
                                     val maxD = maxDeposit.toLongOrNull() ?: 10000L
                                     val minW = minWithdraw.toLongOrNull() ?: 50L
                                     val maxW = maxWithdraw.toLongOrNull() ?: 5000L
+                                    val coinInr = coinValueInrText.toLongOrNull() ?: DEFAULT_COIN_VALUE_INR
                                     when {
                                         upiId.isNotBlank() && !isValidUpiIdFormat(upiId) ->
                                             formError = "Enter a valid UPI ID (e.g. name@upi)."
@@ -479,10 +496,13 @@ fun AdminPaymentsSection(
                                             formError = "Check min & max deposit amounts."
                                         minW < 1L || maxW < minW ->
                                             formError = "Check min & max withdraw amounts."
+                                        coinInr !in 1L..1000L ->
+                                            formError = "1 Coin value must be between ₹1 and ₹1000."
                                         else -> onSaveConfig(
                                             upiId, payeeName, qrBase64, instructions,
                                             minD, maxD, minW, maxW,
-                                            paymentsEnabled, withdrawEnabled, dailyBonusEnabled,
+                                            coinInr,
+                                            paymentsEnabled, withdrawEnabled, false,
                                         )
                                     }
                                 },
@@ -496,7 +516,7 @@ fun AdminPaymentsSection(
                             ) {
                                 Icon(Icons.Rounded.Save, null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("SAVE MY UPI & WITHDRAW SETTINGS", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                Text("SAVE SCANNER, UPI & RATES", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -560,6 +580,7 @@ fun AdminPaymentsSection(
                             items(withdrawRequestsState.data, key = { "wd_${it.id}" }) { wreq ->
                                 AdminWithdrawRequestCard(
                                     request = wreq,
+                                    coinValueInr = paymentConfig?.effectiveCoinValueInr ?: DEFAULT_COIN_VALUE_INR,
                                     busy = actionBusy,
                                     onCopyUpi = {
                                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -567,10 +588,11 @@ fun AdminPaymentsSection(
                                         onMessage("Player UPI copied!")
                                     },
                                     onOpenUpiApp = {
+                                        val coinInr = paymentConfig?.effectiveCoinValueInr ?: DEFAULT_COIN_VALUE_INR
                                         val intent = buildUpiPaymentIntent(
                                             upiId = wreq.upiId,
                                             payeeName = wreq.accountName.ifBlank { wreq.ign },
-                                            amount = wreq.amount,
+                                            amount = wreq.amount * coinInr,
                                             note = "FFBattle-Payout",
                                         )
                                         if (intent != null) {
@@ -689,6 +711,7 @@ private fun AdminPaymentRequestCard(
 @Composable
 private fun AdminWithdrawRequestCard(
     request: WithdrawRequest,
+    coinValueInr: Long,
     busy: Boolean,
     onCopyUpi: () -> Unit,
     onOpenUpiApp: () -> Unit,
@@ -701,6 +724,7 @@ private fun AdminWithdrawRequestCard(
         WithdrawStatus.REJECTED -> CoralFlame
     }
     var payoutUtr by remember { mutableStateOf(request.payoutUtr) }
+    val rupeeAmount = request.amount * coinValueInr
 
     Surface(
         color = ArenaSurface,
@@ -719,7 +743,7 @@ private fun AdminWithdrawRequestCard(
                     Text(request.ign, style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                 }
                 Text(
-                    text = "₹${request.amount}",
+                    text = "₹$rupeeAmount",
                     fontFamily = MonoFontFamily,
                     style = MaterialTheme.typography.titleMedium,
                     color = CoralFlame,
@@ -758,11 +782,11 @@ private fun AdminWithdrawRequestCard(
                     colors = ButtonDefaults.buttonColors(containerColor = ElectricIndigo, contentColor = Color.White),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(46.dp),
+                        .height(48.dp),
                 ) {
                     Icon(Icons.Rounded.OpenInNew, null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("PAY ₹${request.amount} VIA UPI APP", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    Text("PAY ₹$rupeeAmount VIA UPI APP", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                 }
 
                 OutlinedTextField(
@@ -813,3 +837,4 @@ private fun AdminWithdrawRequestCard(
         }
     }
 }
+

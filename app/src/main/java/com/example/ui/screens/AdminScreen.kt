@@ -98,6 +98,8 @@ fun AdminScreen(
     actionBusy: Boolean,
     openCreateInitially: Boolean,
     onCreateConsumed: () -> Unit,
+    openPaymentsInitially: Boolean = false,
+    onPaymentsConsumed: () -> Unit = {},
     onEnsurePlayersLoaded: () -> Unit,
     onEnsurePaymentsLoaded: () -> Unit,
     onEnsureWithdrawsLoaded: () -> Unit,
@@ -123,7 +125,7 @@ fun AdminScreen(
     onDeleteTournament: (String, () -> Unit) -> Unit,
     onAdjustCoins: (UserProfile, Long, Boolean, String, () -> Unit) -> Unit,
     onTogglePlayerStatus: (UserProfile) -> Unit,
-    onSavePaymentConfig: (String, String, String, String, Long, Long, Long, Long, Boolean, Boolean, Boolean) -> Unit,
+    onSavePaymentConfig: (String, String, String, String, Long, Long, Long, Long, Long, Boolean, Boolean, Boolean) -> Unit,
     onApprovePayment: (com.example.data.PaymentRequest, String) -> Unit,
     onRejectPayment: (com.example.data.PaymentRequest, String) -> Unit,
     onMarkWithdrawPaid: (com.example.data.WithdrawRequest, String, String) -> Unit,
@@ -132,7 +134,7 @@ fun AdminScreen(
     onMessage: (String) -> Unit,
 ) {
     val sfx = rememberBattleSfx()
-    var selectedTab by remember { mutableIntStateOf(0) } // 0 = Matches, 1 = Payments, 2 = Players
+    var selectedTab by remember { mutableIntStateOf(if (openPaymentsInitially) 1 else 0) } // 0 = Matches, 1 = Payments, 2 = Players
     var showCreateDialog by remember { mutableStateOf(openCreateInitially) }
     var roomTarget by remember { mutableStateOf<Tournament?>(null) }
     var winnerTarget by remember { mutableStateOf<Tournament?>(null) }
@@ -149,6 +151,12 @@ fun AdminScreen(
         if (openCreateInitially) {
             showCreateDialog = true
             onCreateConsumed()
+        }
+    }
+    LaunchedEffect(openPaymentsInitially) {
+        if (openPaymentsInitially) {
+            selectedTab = 1
+            onPaymentsConsumed()
         }
     }
 

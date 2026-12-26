@@ -369,7 +369,7 @@ class FFBattleViewModel(
 
     fun createProfile(ign: String, ffUid: String, teamName: String) {
         runAction(
-            successMessage = "Welcome to FF Battle! +500 Coins added to your wallet.",
+            successMessage = "Welcome to FF Battle! Add coins via UPI to join paid matches.",
         ) { repository.createPlayerProfile(ign, ffUid, teamName) }
     }
 
@@ -424,16 +424,6 @@ class FFBattleViewModel(
         _rewardCelebration.value = null
     }
 
-    fun claimDailyBonus(profile: UserProfile) {
-        runAction(
-            successMessage = "+100 Daily Bonus Coins added!",
-            onSuccess = {
-                triggerCelebration("Daily Bonus Claimed", com.example.data.DAILY_BONUS_COINS)
-            },
-        ) {
-            repository.claimDailyBonus(profile)
-        }
-    }
 
     fun joinTournament(
         tournament: Tournament,
@@ -578,6 +568,7 @@ class FFBattleViewModel(
         maxDeposit: Long,
         minWithdraw: Long,
         maxWithdraw: Long,
+        coinValueInr: Long,
         paymentsEnabled: Boolean,
         withdrawEnabled: Boolean,
         dailyBonusEnabled: Boolean,
@@ -588,7 +579,7 @@ class FFBattleViewModel(
             return
         }
         runAction(
-            successMessage = "Your UPI, QR & Withdraw settings are live for all players!",
+            successMessage = "Scanner, UPI & coin rate saved (1 Coin = ₹$coinValueInr)!",
             onSuccess = onDone,
         ) {
             repository.savePaymentConfig(
@@ -600,9 +591,10 @@ class FFBattleViewModel(
                 maxDeposit = maxDeposit,
                 minWithdraw = minWithdraw,
                 maxWithdraw = maxWithdraw,
+                coinValueInr = coinValueInr,
                 paymentsEnabled = paymentsEnabled,
                 withdrawEnabled = withdrawEnabled,
-                dailyBonusEnabled = dailyBonusEnabled,
+                dailyBonusEnabled = false,
             )
         }
     }
@@ -657,8 +649,9 @@ class FFBattleViewModel(
         config: com.example.data.PaymentConfig?,
         onDone: () -> Unit = {},
     ) {
+        val coinInr = config?.effectiveCoinValueInr ?: 1L
         runAction(
-            successMessage = "Withdrawal requested! Owner will send ₹$amount to $upiId.",
+            successMessage = "Withdrawal requested! Owner will send ₹${amount * coinInr} to $upiId.",
             onSuccess = onDone,
         ) {
             repository.submitWithdrawRequest(profile, amount, upiId, accountName, config)
@@ -674,7 +667,8 @@ class FFBattleViewModel(
             _feedbackMessage.value = "Only the app owner can mark withdrawals paid."
             return
         }
-        runAction(successMessage = "Marked PAID: ₹${request.amount} sent to ${request.ign}.") {
+        val coinInr = (paymentConfigState.value as? UiState.Success)?.data?.effectiveCoinValueInr ?: 1L
+        runAction(successMessage = "Marked PAID: ₹${request.amount * coinInr} sent to ${request.ign}.") {
             repository.markWithdrawPaid(request, payoutUtr, adminNote)
         }
     }

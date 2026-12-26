@@ -77,6 +77,7 @@ fun WithdrawSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val minWithdraw = paymentConfig?.minWithdraw ?: 50L
     val maxWithdraw = paymentConfig?.maxWithdraw ?: 5000L
+    val coinValueInr = paymentConfig?.effectiveCoinValueInr ?: 1L
     val withdrawEnabled = paymentConfig?.withdrawEnabled ?: true
 
     var amountText by remember {
@@ -116,8 +117,8 @@ fun WithdrawSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column {
-                    Text("WITHDRAW TO UPI", style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
-                    Text("Available: ${profile.walletBalance} Coins (1 Coin = ₹1)", style = MaterialTheme.typography.bodySmall, color = CyberGold)
+                    Text("WITHDRAW WINNING PRIZE", style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
+                    Text("Available: ${profile.walletBalance} C (₹${profile.walletBalance * coinValueInr}) • Won: ${profile.totalEarned} C", style = MaterialTheme.typography.bodySmall, color = CyberGold)
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Rounded.Close, "Close", tint = TextSecondary)
@@ -156,7 +157,7 @@ fun WithdrawSheet(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Icon(Icons.Rounded.AccountBalance, null, tint = SkyCyan, modifier = Modifier.size(20.dp))
-                            Text("Limits: ₹$minWithdraw – ₹$maxWithdraw", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            Text("Limits: ₹${minWithdraw * coinValueInr} – ₹${maxWithdraw * coinValueInr}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                         }
                         Text(
                             text = "${profile.walletBalance} C",
@@ -178,7 +179,7 @@ fun WithdrawSheet(
                             FilterChip(
                                 selected = amountText == preset.toString(),
                                 onClick = { amountText = preset.toString(); error = null },
-                                label = { Text("₹$preset", fontWeight = FontWeight.Bold) },
+                                label = { Text("₹${preset * coinValueInr}", fontWeight = FontWeight.Bold) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     containerColor = ArenaSurfaceContainer,
                                     selectedContainerColor = ElectricIndigo.copy(alpha = 0.28f),
@@ -192,7 +193,7 @@ fun WithdrawSheet(
                         FilterChip(
                             selected = amountText == maxAllowed.toString(),
                             onClick = { amountText = maxAllowed.toString(); error = null },
-                            label = { Text("MAX (₹$maxAllowed)", fontWeight = FontWeight.Bold) },
+                            label = { Text("MAX (₹${maxAllowed * coinValueInr})", fontWeight = FontWeight.Bold) },
                             colors = FilterChipDefaults.filterChipColors(
                                 containerColor = ArenaSurfaceContainer,
                                 selectedContainerColor = NeonMint.copy(alpha = 0.22f),
@@ -206,7 +207,10 @@ fun WithdrawSheet(
                 OutlinedTextField(
                     value = amountText,
                     onValueChange = { amountText = it.filter(Char::isDigit).take(7); error = null },
-                    label = { Text("Withdraw Amount (Min $minWithdraw - Max $maxWithdraw)") },
+                    label = {
+                        val coinsSelected = amountText.toLongOrNull() ?: 0L
+                        Text("Withdraw Coins (Min $minWithdraw - Max $maxWithdraw) • Get ₹${coinsSelected * coinValueInr}")
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     colors = fieldColors,
@@ -245,7 +249,7 @@ fun WithdrawSheet(
                         val amt = amountText.toLongOrNull() ?: 0L
                         when {
                             amt !in minWithdraw..maxWithdraw ->
-                                error = "Amount must be between ₹$minWithdraw and ₹$maxWithdraw."
+                                error = "Enter $minWithdraw–$maxWithdraw Coins (₹${minWithdraw * coinValueInr}–₹${maxWithdraw * coinValueInr})."
                             amt > profile.walletBalance ->
                                 error = "Insufficient balance (${profile.walletBalance} Coins available)."
                             !isValidUpiIdFormat(upiId) ->
